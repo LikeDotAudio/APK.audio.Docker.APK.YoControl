@@ -169,6 +169,46 @@ impl VoiceSynthPluginHub {
         plugins.insert(info.id.clone(), plugin);
     }
 
+    /// What is registered right now, so a caller can offer the choice rather than
+    /// guess at an id. Stage 5's `voice.select_plugin` reports this on success.
+    pub fn list_plugins(&self) -> Vec<VoicePluginInfo> {
+        let plugins = self.plugins.lock().unwrap();
+        let active = self.active_plugin_id.lock().unwrap().clone();
+        let mut out: Vec<VoicePluginInfo> = plugins
+            .values()
+            .map(|p| {
+                let mut info = p.info();
+                info.is_active = info.id == active;
+                info
+            })
+            .collect();
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        out
+    }
+
+    pub fn active_plugin_id(&self) -> String {
+        self.active_plugin_id.lock().unwrap().clone()
+    }
+
+    /// Point the hub at a different engine. Refuses an id nothing registered --
+    /// otherwise the switch reports success and every later synthesis fails with
+    /// "Active voice plugin not found", one call away from the cause.
+    pub fn set_active_plugin(&self, plugin_id: &str) -> Result<()> {
+        {
+            let plugins = self.plugins.lock().unwrap();
+            if !plugins.contains_key(plugin_id) {
+                let known: Vec<String> = plugins.keys().cloned().collect();
+                return Err(anyhow::anyhow!(
+                    "voice plugin '{}' is not registered; registered plugins are [{}]",
+                    plugin_id,
+                    known.join(", ")
+                ));
+            }
+        }
+        *self.active_plugin_id.lock().unwrap() = plugin_id.to_string();
+        Ok(())
+    }
+
     pub fn synthesize_speech(&self, text: &str) -> Result<SynthesizedAudioBuffer> {
         let active_id = self.active_plugin_id.lock().unwrap().clone();
         let plugins = self.plugins.lock().unwrap();
