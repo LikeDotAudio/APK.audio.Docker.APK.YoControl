@@ -1,7 +1,94 @@
+//! Stage 1 — User Interface & Input Collection.
+//!
+//! Owns the boundary between the outside world and the APK:Yo pipeline: every
+//! request stages 2–6 read is built here and nowhere else.
+//!
+//! Contract:
+//! - Input  — one raw payload off one ingest channel (an MQTT bus topic, a
+//!   WebSocket text frame, a voice capture buffer, or an API/file post),
+//!   together with whatever session metadata the transport carried.
+//! - Output — one `StructuredRequest`, the canonical object stage 2 consumes.
+//! - This module does NOT interpret content. Intent, entities and PII redaction
+//!   belong to stage 2; a normaliser that guesses meaning puts one decision in
+//!   two places and the two drift.
+//! - `StructuredRequest` WRAPS `UserRequest`, it does not replace or extend it.
+//!   Stages 2, 3 and 6 take `&UserRequest` by that name and one of them builds
+//!   one with a struct literal, so a field added to `UserRequest` breaks a
+//!   downstream module that this stage does not own. The ingest metadata lives
+//!   on the wrapper and `.request` hands the core object downstream unchanged.
+//! - Wrapper fields carry `#[serde(default)]`: a payload written by an older
+//!   client must still deserialize.
+
 use serde::{Deserialize, Serialize};
 
-/// Standardized request object for system processing.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Prefix of the per-room chat input topics. Wildcarded as `.../#` on subscribe.
+pub const CHAT_INPUT_PREFIX: &str = "APK.audio/Yo/chat/input/";
+/// The one global chat topic every GUI seat publishes into.
+pub const GLOBAL_CHAT_TOPIC: &str = "APK.audio/Gui/Chat/Message";
+/// Raw voice capture buffers handed to YO for processing.
+pub const VOICE_CAPTURE_TOPIC: &str = "APK.audio/Yo/voice/capture";
+
+/// The MQTT topics stage 1 collects requests from, in subscribe form.
+///
+/// This is the list, and the subscriptions in `main.rs` are made against it —
+/// a topic that is ingested but not named here is a channel nothing owns.
+pub const INGEST_TOPICS: &[&str] = &[
+    "APK.audio/Yo/chat/input/#",
+    GLOBAL_CHAT_TOPIC,
+    VOICE_CAPTURE_TOPIC,
+];
+
+/// Default WebSocket bind. `main.rs` overrides the port from `YO_WS_PORT`.
+pub const WS_BIND_DEFAULT: &str = "0.0.0.0:8080";
+
+/// Session scope used when the payload names no room.
+pub const DEFAULT_SCOPE: &str = "Global";
+
+/// Which door a request came through. Kept on the request because stage 4 routes
+/// a voice request differently from a typed one, and by then the topic is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IngestChannel {
+    /// An MQTT topic: chat input, or the global chat topic.
+    #[default]
+    Bus,
+    /// A text frame off the WebSocket chat server.
+    WebSocket,
+    /// A capture buffer on `APK.audio/Yo/voice/capture`.
+    Voice,
+    /// An API post, which is the channel that carries file arrays.
+    Api,
+}
+
+/// One file carried alongside a request. Stage 1 does not decode the bytes —
+/// it records that they arrived and what they claim to be.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub name: String,
+    #[serde(default)]
+    pub mime: Option<String>,
+    /// base64 exactly as it arrived on the wire.
+    #[serde(default)]
+    pub bytes_base64: Option<String>,
+}
+
+/// Who asked, from where, and when — bound to the request before it leaves stage 1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionMetadata {
+    pub client_id: Option<String>,
+    pub user_id: String,
+    pub user_name: Option<String>,
+    pub session_id: String,
+    pub scope: String,
+    pub timestamp: u64,
+}
+
+/// The core request object every later stage reads.
+///
+/// Four fields, and it stays four: stages 2, 3 and 6 all name this type and one
+/// of them builds it with a struct literal. Ingest metadata goes on
+/// `StructuredRequest`, which wraps this.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserRequest {
     pub user_id: String,
     pub session_id: String,
@@ -9,7 +96,250 @@ pub struct UserRequest {
     pub timestamp: u64,
 }
 
-/// Handle raw user input and convert into standardized UserRequest object.
+/// What stage 1 actually emits: the core request plus everything the transport
+/// knew about it that the core object has no room for.
+///
+/// It serializes flat — `{"user_id":…,"channel":…}` — so a bus payload is one
+/// object rather than a request nested inside an envelope.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StructuredRequest {
+    #[serde(flatten)]
+    pub request: UserRequest,
+    #[serde(default)]
+    pub channel: IngestChannel,
+    #[serde(default)]
+    pub client_id: Option<String>,
+    #[serde(default)]
+    pub user_name: Option<String>,
+    #[serde(default = "default_scope")]
+    pub scope: String,
+    /// The bus topic it arrived on, when it arrived on one.
+    #[serde(default)]
+    pub topic: Option<String>,
+    /// base64 PCM for a voice request. Stage 1 carries it; stage 2 transcribes.
+    #[serde(default)]
+    pub audio_pcm_base64: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+}
+
+impl StructuredRequest {
+    /// The core object, for handing to stage 2 and onward.
+    pub fn as_user_request(&self) -> &UserRequest {
+        &self.request
+    }
+
+    /// True when the request is a voice buffer awaiting transcription rather
+    /// than words. Stage 2 decides what to do about it; stage 1 only reports it.
+    pub fn is_untranscribed_voice(&self) -> bool {
+        self.request.content.trim().is_empty() && self.audio_pcm_base64.is_some()
+    }
+}
+
+fn default_scope() -> String {
+    DEFAULT_SCOPE.to_string()
+}
+
+/// Why a payload produced no request. Returned rather than logged, so the caller
+/// decides whether a malformed frame is worth a reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IngestFault {
+    /// No ingest channel claims this topic.
+    UnknownTopic,
+    /// The payload was blank, or blank once trimmed.
+    EmptyPayload,
+    /// Parsed, but carried no text, no audio and no files — nothing to act on.
+    NoContent,
+}
+
+impl std::fmt::Display for IngestFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            IngestFault::UnknownTopic => "no ingest channel claims this topic",
+            IngestFault::EmptyPayload => "payload was empty",
+            IngestFault::NoContent => "payload carried no text, audio or files",
+        };
+        f.write_str(text)
+    }
+}
+
+/// Which channel owns a bus topic, or `None` when nothing does.
+pub fn channel_for_topic(topic: &str) -> Option<IngestChannel> {
+    if topic == VOICE_CAPTURE_TOPIC {
+        Some(IngestChannel::Voice)
+    } else if topic == GLOBAL_CHAT_TOPIC || topic.starts_with(CHAT_INPUT_PREFIX) {
+        Some(IngestChannel::Bus)
+    } else {
+        None
+    }
+}
+
+/// Read the first string present at any of `keys`, non-blank, from a JSON object.
+fn first_string(value: &serde_json::Value, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|key| {
+        value
+            .get(*key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|found| !found.is_empty())
+            .map(str::to_string)
+    })
+}
+
+/// Bind session metadata off a parsed payload.
+///
+/// Three payload shapes reach this agent and each spells identity differently:
+/// the GUI global chat message (`from.id` / `from.name` / `clientId` / `at`), the
+/// generic WebSocket frame (`room` / `sender`), and the plain API object
+/// (`user_id` / `session_id` / `timestamp`). Reading all three here is the whole
+/// reason stage 1 exists — every downstream stage sees one spelling.
+pub fn bind_session(
+    value: &serde_json::Value,
+    topic: Option<&str>,
+    now_ms: u64,
+) -> SessionMetadata {
+    let from = value.get("from");
+
+    let user_id = from
+        .and_then(|f| first_string(f, &["id"]))
+        .or_else(|| first_string(value, &["user_id", "userId", "sender"]))
+        .unwrap_or_else(|| "guest".to_string());
+
+    let user_name = from
+        .and_then(|f| first_string(f, &["name"]))
+        .or_else(|| first_string(value, &["user_name", "sender"]));
+
+    let client_id = first_string(value, &["clientId", "client_id"]);
+
+    // `APK.audio/Yo/chat/input/<room>` names the room in the topic and not in the
+    // body, so the topic is the second place scope is read from.
+    let scope = first_string(value, &["room", "scope"])
+        .or_else(|| {
+            topic
+                .and_then(|t| t.strip_prefix(CHAT_INPUT_PREFIX))
+                .map(str::trim)
+                .filter(|room| !room.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(default_scope);
+
+    let session_id = first_string(value, &["session_id", "sessionId"])
+        .or_else(|| client_id.clone())
+        .unwrap_or_else(|| format!("{}:{}", scope, user_id));
+
+    let timestamp = value
+        .get("at")
+        .or_else(|| value.get("timestamp"))
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(now_ms);
+
+    SessionMetadata {
+        client_id,
+        user_id,
+        user_name,
+        session_id,
+        scope,
+        timestamp: if timestamp == 0 { now_ms } else { timestamp },
+    }
+}
+
+/// Normalize one raw payload into a `StructuredRequest`.
+///
+/// A payload that does not parse as JSON is not an error on a text channel — the
+/// WebSocket and chat topics both carry bare strings — so the raw text becomes
+/// the content and the session falls back to defaults.
+pub fn normalize(
+    channel: IngestChannel,
+    topic: Option<&str>,
+    raw: &str,
+    now_ms: u64,
+) -> Result<StructuredRequest, IngestFault> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(IngestFault::EmptyPayload);
+    }
+
+    let value = serde_json::from_str::<serde_json::Value>(trimmed).unwrap_or_default();
+    if !value.is_object() {
+        // A bare string frame: everything except the words is a default.
+        return Ok(StructuredRequest {
+            request: UserRequest {
+                user_id: "guest".to_string(),
+                session_id: DEFAULT_SCOPE.to_string(),
+                content: trimmed.to_string(),
+                timestamp: now_ms,
+            },
+            channel,
+            client_id: None,
+            user_name: None,
+            scope: default_scope(),
+            topic: topic.map(str::to_string),
+            audio_pcm_base64: None,
+            attachments: Vec::new(),
+        });
+    }
+
+    let session = bind_session(&value, topic, now_ms);
+
+
+    let content = first_string(&value, &["text", "message", "content", "transcript"])
+        .unwrap_or_default();
+
+    let audio_pcm_base64 = first_string(&value, &["audio_pcm_base64", "pcm", "audio"]);
+
+    let attachments = value
+        .get("files")
+        .or_else(|| value.get("attachments"))
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    serde_json::from_value::<Attachment>(item.clone())
+                        .ok()
+                        .filter(|attachment| !attachment.name.trim().is_empty())
+                })
+                .collect::<Vec<Attachment>>()
+        })
+        .unwrap_or_default();
+
+    if content.is_empty() && audio_pcm_base64.is_none() && attachments.is_empty() {
+        return Err(IngestFault::NoContent);
+    }
+
+    Ok(StructuredRequest {
+        request: UserRequest {
+            user_id: session.user_id,
+            session_id: session.session_id,
+            content,
+            timestamp: session.timestamp,
+        },
+        channel,
+        client_id: session.client_id,
+        user_name: session.user_name,
+        scope: session.scope,
+        topic: topic.map(str::to_string),
+        audio_pcm_base64,
+        attachments,
+    })
+}
+
+/// Normalize a payload that arrived on a bus topic, resolving the channel from
+/// the topic itself. `UnknownTopic` when nothing claims it.
+pub fn normalize_from_topic(
+    topic: &str,
+    raw: &str,
+    now_ms: u64,
+) -> Result<StructuredRequest, IngestFault> {
+    let channel = channel_for_topic(topic).ok_or(IngestFault::UnknownTopic)?;
+    normalize(channel, Some(topic), raw, now_ms)
+}
+
+/// Handle raw user input and convert it into a standardized `UserRequest`.
+///
+/// The narrow entry point kept for callers that already have the four fields
+/// broken out; everything else should come through `normalize`.
 pub fn handle_user_input(
     user_id: &str,
     session_id: &str,
@@ -21,5 +351,183 @@ pub fn handle_user_input(
         session_id: session_id.to_string(),
         content: raw_text.trim().to_string(),
         timestamp,
+    }
+}
+
+/// The same narrow entry point, wrapped, for a caller that wants the metadata
+/// fields present and defaulted rather than absent.
+pub fn handle_api_input(
+    user_id: &str,
+    session_id: &str,
+    raw_text: &str,
+    timestamp: u64,
+) -> StructuredRequest {
+    StructuredRequest {
+        request: handle_user_input(user_id, session_id, raw_text, timestamp),
+        channel: IngestChannel::Api,
+        client_id: None,
+        user_name: None,
+        scope: default_scope(),
+        topic: None,
+        audio_pcm_base64: None,
+        attachments: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: u64 = 1_757_000_000_000;
+
+    #[test]
+    fn every_ingest_topic_resolves_to_a_channel() {
+        for topic in INGEST_TOPICS {
+            let concrete = topic.replace("/#", "/studio-a");
+            assert!(
+                channel_for_topic(&concrete).is_some(),
+                "no channel claims {concrete}"
+            );
+        }
+    }
+
+    #[test]
+    fn voice_capture_is_its_own_channel() {
+        assert_eq!(
+            channel_for_topic(VOICE_CAPTURE_TOPIC),
+            Some(IngestChannel::Voice)
+        );
+        assert_eq!(channel_for_topic("APK.audio/Yo/status"), None);
+    }
+
+    #[test]
+    fn global_chat_message_binds_identity_from_the_from_object() {
+        let raw = r#"{"kind":"said","clientId":"seat-7","from":{"id":"TouchPanel-1",
+            "name":"Touch Panel","service":"TOUCH"},"text":" Yo! master gain +3dB ","at":42}"#;
+        let request = normalize_from_topic(GLOBAL_CHAT_TOPIC, raw, NOW).unwrap();
+
+        assert_eq!(request.request.user_id, "TouchPanel-1");
+        assert_eq!(request.user_name.as_deref(), Some("Touch Panel"));
+        assert_eq!(request.client_id.as_deref(), Some("seat-7"));
+        assert_eq!(request.request.session_id, "seat-7");
+        assert_eq!(request.request.content, "Yo! master gain +3dB");
+        assert_eq!(request.request.timestamp, 42);
+        assert_eq!(request.channel, IngestChannel::Bus);
+        assert_eq!(request.scope, DEFAULT_SCOPE);
+    }
+
+    #[test]
+    fn generic_websocket_frame_uses_room_as_scope_and_sender_as_identity() {
+        let raw = r#"{"room":"studio-a","sender":"SPOG-2","message":"mute channel 4"}"#;
+        let request = normalize(IngestChannel::WebSocket, None, raw, NOW).unwrap();
+
+        assert_eq!(request.request.user_id, "SPOG-2");
+        assert_eq!(request.scope, "studio-a");
+        assert_eq!(request.request.session_id, "studio-a:SPOG-2");
+        assert_eq!(request.request.timestamp, NOW);
+        assert_eq!(request.topic, None);
+    }
+
+    #[test]
+    fn a_chat_input_topic_names_the_room_the_body_omits() {
+        let request = normalize_from_topic(
+            "APK.audio/Yo/chat/input/studio-b",
+            r#"{"sender":"KAD-3","text":"open the patch"}"#,
+            NOW,
+        )
+        .unwrap();
+
+        assert_eq!(request.scope, "studio-b");
+        assert_eq!(request.request.session_id, "studio-b:KAD-3");
+        assert_eq!(
+            request.topic.as_deref(),
+            Some("APK.audio/Yo/chat/input/studio-b")
+        );
+    }
+
+    #[test]
+    fn a_bare_string_frame_is_content_not_a_fault() {
+        let request = normalize(IngestChannel::WebSocket, None, "  yo  ", NOW).unwrap();
+        assert_eq!(request.request.content, "yo");
+        assert_eq!(request.request.user_id, "guest");
+    }
+
+    #[test]
+    fn voice_capture_carries_pcm_with_no_text() {
+        let raw = r#"{"user_id":"mic-1","audio_pcm_base64":"AAECAw=="}"#;
+        let request = normalize_from_topic(VOICE_CAPTURE_TOPIC, raw, NOW).unwrap();
+
+        assert_eq!(request.channel, IngestChannel::Voice);
+        assert_eq!(request.audio_pcm_base64.as_deref(), Some("AAECAw=="));
+        assert!(request.request.content.is_empty());
+    }
+
+    #[test]
+    fn file_arrays_survive_normalization_and_unnamed_ones_do_not() {
+        let raw = r#"{"user_id":"api","files":[
+            {"name":"kick.wav","mime":"audio/wav","bytes_base64":"UklG"},
+            {"name":"  ","bytes_base64":"nope"}]}"#;
+        let request = normalize(IngestChannel::Api, None, raw, NOW).unwrap();
+
+        assert_eq!(request.attachments.len(), 1);
+        assert_eq!(request.attachments[0].name, "kick.wav");
+    }
+
+    #[test]
+    fn the_three_faults_are_distinguishable() {
+        assert_eq!(
+            normalize(IngestChannel::Bus, None, "   ", NOW),
+            Err(IngestFault::EmptyPayload)
+        );
+        assert_eq!(
+            normalize(IngestChannel::Bus, None, r#"{"room":"studio-a"}"#, NOW),
+            Err(IngestFault::NoContent)
+        );
+        assert_eq!(
+            normalize_from_topic("APK.audio/Yo/status", "{}", NOW),
+            Err(IngestFault::UnknownTopic)
+        );
+    }
+
+    #[test]
+    fn an_older_payload_carrying_only_the_four_core_fields_still_deserializes() {
+        let legacy = r#"{"user_id":"u","session_id":"s","content":"c","timestamp":1}"#;
+        let request: StructuredRequest = serde_json::from_str(legacy).unwrap();
+
+        assert_eq!(request.channel, IngestChannel::Bus);
+        assert_eq!(request.scope, DEFAULT_SCOPE);
+        assert!(request.attachments.is_empty());
+        assert_eq!(request.request.content, "c");
+    }
+
+    #[test]
+    fn a_structured_request_serializes_flat_not_nested() {
+        let request = handle_api_input("u", "s", " hi ", 7);
+        let json = serde_json::to_value(&request).unwrap();
+
+        assert_eq!(json["user_id"], "u");
+        assert_eq!(json["channel"], "api");
+        assert!(json.get("request").is_none(), "the core must not nest");
+    }
+
+    #[test]
+    fn the_wrapper_hands_stage_two_the_type_it_imports() {
+        let request = handle_api_input("u", "s", " hi ", 7);
+        // The compiler is the assertion: stage 2 takes exactly this reference.
+        let core: &UserRequest = request.as_user_request();
+        assert_eq!(core.content, "hi");
+        assert!(!request.is_untranscribed_voice());
+    }
+
+    #[test]
+    fn a_pcm_only_request_reports_itself_as_untranscribed_voice() {
+        let request = normalize_from_topic(
+            VOICE_CAPTURE_TOPIC,
+            r#"{"user_id":"mic-1","pcm":"AAECAw=="}"#,
+            NOW,
+        )
+        .unwrap();
+
+        assert!(request.is_untranscribed_voice());
     }
 }
