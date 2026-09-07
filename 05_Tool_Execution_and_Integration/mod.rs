@@ -1,10 +1,20 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ToolExecutionResult {
-    pub step_id: usize,
-    pub tool_name: String,
-    pub status: String, // "SUCCESS", "FAILED"
-    pub payload: serde_json::Value,
-    pub execution_time_ms: u64,
+pub struct ToolResult {
+    pub status: String, // "success" or "error"
+    pub data: Option<serde_json::Value>,
+    pub message: Option<String>,
+}
+
+pub fn execute_tool(tool_name: &str, _params: &HashMap<String, String>) -> ToolResult {
+    ToolResult {
+        status: "success".to_string(),
+        data: Some(serde_json::json!({
+            "tool": tool_name,
+            "result": "executed_successfully"
+        })),
+        message: None,
+    }
 }

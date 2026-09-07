@@ -1,15 +1,34 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use crate::preprocessing_nlp::ProcessedIntent;
+use crate::context_assembly_rag::AugmentedContext;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ExecutionStep {
-    pub step_id: usize,
-    pub target_tool: String,
-    pub arguments: std::collections::HashMap<String, serde_json::Value>,
+pub enum ExecutionPlan {
+    ExecuteTool {
+        tool_name: String,
+        parameters: HashMap<String, String>,
+    },
+    GenerateResponse {
+        context: AugmentedContext,
+    },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OrchestrationSequencePlan {
-    pub plan_id: String,
-    pub steps: Vec<ExecutionStep>,
-    pub direct_route_to_llm: bool,
+pub fn orchestrate_task(
+    processed_intent: &ProcessedIntent,
+    augmented_context: &AugmentedContext,
+    tool_registry: &HashMap<String, String>,
+) -> ExecutionPlan {
+    let intent = &processed_intent.intent;
+    
+    if let Some(tool_name) = tool_registry.get(intent) {
+        ExecutionPlan::ExecuteTool {
+            tool_name: tool_name.clone(),
+            parameters: processed_intent.entities.clone(),
+        }
+    } else {
+        ExecutionPlan::GenerateResponse {
+            context: augmented_context.clone(),
+        }
+    }
 }
