@@ -1,0 +1,22 @@
+version: '3.8'
+
+services:
+  apk-yo:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: apk-yo
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - RUST_LOG=info
+      - MQTT_HOST=${MQTT_HOST:-localhost}
+      - MQTT_PORT=${MQTT_PORT:-1883}
+      - WS_PORT=${WS_PORT:-8080}
+      - MQTT_CLIENT_ID=apk-yo-ws-chat-hub
+      - TOPIC_CHAT_IN=APK.audio/Yo/chat/input/#
+      - TOPIC_CHAT_OUT=APK.audio/Yo/chat/reply
+      - TOPIC_ANNOUNCE=APK.audio/Yo/announce
+      - TOPIC_STATUS=APK.audio/Yo/status
+    network_mode: host
