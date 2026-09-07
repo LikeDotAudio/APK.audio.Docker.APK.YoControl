@@ -1,0 +1,190 @@
+[
+  {
+    "text": "Yo! SOS in Studio A, the rack is smoking",
+    "clean_text": "Yo! SOS in Studio A, the rack is smoking",
+    "intent": "alarm",
+    "entities": {
+      "location": "Studio A"
+    },
+    "redactions": [],
+    "tokens": [
+      "yo",
+      "sos",
+      "in",
+      "studio",
+      "a",
+      "the",
+      "rack",
+      "is",
+      "smoking"
+    ]
+  },
+  {
+    "text": "What is this fader doing on channel 12?",
+    "clean_text": "What is this fader doing on channel 12?",
+    "intent": "audio_control",
+    "entities": {
+      "channel": "12"
+    },
+    "redactions": [],
+    "tokens": [
+      "what",
+      "is",
+      "this",
+      "fader",
+      "doing",
+      "on",
+      "channel",
+      "12"
+    ]
+  },
+  {
+    "text": "Set the master gain to +3 dB at 14:30",
+    "clean_text": "Set the master gain to +3 dB at 14:30",
+    "intent": "audio_control",
+    "entities": {
+      "gain_db": "+3",
+      "time": "14:30"
+    },
+    "redactions": [],
+    "tokens": [
+      "set",
+      "the",
+      "master",
+      "gain",
+      "to",
+      "+3",
+      "db",
+      "at",
+      "14:30"
+    ]
+  },
+  {
+    "text": "Email the log to bob.smith@apk.audio and call 416-555-1234",
+    "clean_text": "Email the log to [REDACTED:EMAIL] and call [REDACTED:PHONE]",
+    "intent": "general_query",
+    "entities": {},
+    "redactions": [
+      "EMAIL",
+      "PHONE"
+    ],
+    "tokens": [
+      "email",
+      "the",
+      "log",
+      "to",
+      "redacted:email",
+      "and",
+      "call",
+      "redacted:phone"
+    ]
+  },
+  {
+    "text": "status report for TouchPanel-1 please",
+    "clean_text": "status report for TouchPanel-1 please",
+    "intent": "system_status",
+    "entities": {
+      "device_id": "TouchPanel-1"
+    },
+    "redactions": [],
+    "tokens": [
+      "status",
+      "report",
+      "for",
+      "touchpanel-1",
+      "please"
+    ]
+  },
+  {
+    "text": "  hello\t\tthere\n\nfriend  ",
+    "clean_text": "hello there friend",
+    "intent": "greeting",
+    "entities": {},
+    "redactions": [],
+    "tokens": [
+      "hello",
+      "there",
+      "friend"
+    ]
+  },
+  {
+    "text": "the switch at 192.168.1.10 with mac 00:1B:44:11:3A:B7 is offline",
+    "clean_text": "the switch at [REDACTED:IP] with mac [REDACTED:MAC] is offline",
+    "intent": "system_status",
+    "entities": {},
+    "redactions": [
+      "IP",
+      "MAC"
+    ],
+    "tokens": [
+      "the",
+      "switch",
+      "at",
+      "redacted:ip",
+      "with",
+      "mac",
+      "redacted:mac",
+      "is",
+      "offline"
+    ]
+  },
+  {
+    "text": "mute channel 4 on 2026-09-07",
+    "clean_text": "mute channel 4 on 2026-09-07",
+    "intent": "audio_control",
+    "entities": {
+      "channel": "4",
+      "date": "2026-09-07"
+    },
+    "redactions": [],
+    "tokens": [
+      "mute",
+      "channel",
+      "4",
+      "on",
+      "2026-09-07"
+    ]
+  },
+  {
+    "text": "use token sk-live-9f2a4b7c1d8e3f6a0b5c2d9e for the api",
+    "clean_text": "use token [REDACTED:SECRET] for the api",
+    "intent": "general_query",
+    "entities": {},
+    "redactions": [
+      "SECRET"
+    ],
+    "tokens": [
+      "use",
+      "token",
+      "redacted:secret",
+      "for",
+      "the",
+      "api"
+    ]
+  },
+  {
+    "text": "ring (416) 555 1234 and set the monitor to 50% at 1000 Hz",
+    "clean_text": "ring [REDACTED:PHONE] and set the monitor to 50% at 1000 Hz",
+    "intent": "audio_control",
+    "entities": {
+      "frequency_hz": "1000",
+      "percent": "50"
+    },
+    "redactions": [
+      "PHONE"
+    ],
+    "tokens": [
+      "ring",
+      "redacted:phone",
+      "and",
+      "set",
+      "the",
+      "monitor",
+      "to",
+      "50%",
+      "at",
+      "1000",
+      "hz"
+    ]
+  }
+]
