@@ -119,8 +119,46 @@ pub struct StructuredRequest {
     /// base64 PCM for a voice request. Stage 1 carries it; stage 2 transcribes.
     #[serde(default)]
     pub audio_pcm_base64: Option<String>,
+    /// What the payload SAID the samples are — never what stage 1 guessed.
+    ///
+    /// The samples used to arrive with no statement of their format at all:
+    /// stage 1 kept the base64 and dropped everything describing it, so a
+    /// transcriber downstream had base64 and a choice between guessing and
+    /// giving up. 16 kHz mono is the Voice Hub's OUTPUT rate
+    /// (`ToneWavSynthesizer`), not a promise about what a microphone on this
+    /// bench sends in, and a wrong rate does not fail loudly — it transcribes
+    /// something that sounds like speech at the wrong speed. `Option`, because
+    /// an older payload that says nothing must still deserialize, and because
+    /// "not stated" is the fact worth carrying. PLAN-934.01.
+    #[serde(default)]
+    pub audio_sample_rate: Option<u32>,
+    /// Channel count as declared by the payload. See `audio_sample_rate`.
+    #[serde(default)]
+    pub audio_channels: Option<u16>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+}
+
+/// What is known about a voice capture's format, with "nothing" as its own answer.
+///
+/// A transcriber handed PCM must be able to tell a DECLARED format from an
+/// absent one without reading two `Option`s and inventing a rule of its own.
+/// `Undeclared` is deliberately not "16 kHz mono": whatever a consumer decides
+/// to do about it — refuse, or say out loud what it is assuming — it has to
+/// decide, and it cannot decide a fact it was never told. PLAN-934.01.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AudioFormat {
+    /// No PCM in this request at all.
+    NoAudio,
+    /// PCM arrived and the payload said nothing about its format.
+    Undeclared,
+    /// The payload declared one of the two and not the other.
+    Partial {
+        sample_rate: Option<u32>,
+        channels: Option<u16>,
+    },
+    /// The payload declared both.
+    Declared { sample_rate: u32, channels: u16 },
 }
 
 impl StructuredRequest {
@@ -133,6 +171,18 @@ impl StructuredRequest {
     /// than words. Stage 2 decides what to do about it; stage 1 only reports it.
     pub fn is_untranscribed_voice(&self) -> bool {
         self.request.content.trim().is_empty() && self.audio_pcm_base64.is_some()
+    }
+
+    /// What this request says its samples are. Never a guess. PLAN-934.01.
+    pub fn audio_format(&self) -> AudioFormat {
+        if self.audio_pcm_base64.is_none() {
+            return AudioFormat::NoAudio;
+        }
+        match (self.audio_sample_rate, self.audio_channels) {
+            (Some(sample_rate), Some(channels)) => AudioFormat::Declared { sample_rate, channels },
+            (None, None) => AudioFormat::Undeclared,
+            (sample_rate, channels) => AudioFormat::Partial { sample_rate, channels },
+        }
     }
 }
 
@@ -184,6 +234,21 @@ fn first_string(value: &serde_json::Value, keys: &[&str]) -> Option<String> {
             .map(str::trim)
             .filter(|found| !found.is_empty())
             .map(str::to_string)
+    })
+}
+
+/// The first of `keys` the payload carries as a positive whole number.
+///
+/// A rate can arrive as a JSON number or as the string a form field produces,
+/// and both are the same statement — but neither `0` nor a negative is, so they
+/// are refused rather than carried as a declaration of nonsense.
+fn first_u64(value: &serde_json::Value, keys: &[&str]) -> Option<u64> {
+    keys.iter().find_map(|key| {
+        let found = value.get(*key)?;
+        let n = found
+            .as_u64()
+            .or_else(|| found.as_str().and_then(|s| s.trim().parse::<u64>().ok()))?;
+        (n > 0).then_some(n)
     })
 }
 
@@ -276,6 +341,8 @@ pub fn normalize(
             scope: default_scope(),
             topic: topic.map(str::to_string),
             audio_pcm_base64: None,
+            audio_sample_rate: None,
+            audio_channels: None,
             attachments: Vec::new(),
         });
     }
@@ -287,6 +354,14 @@ pub fn normalize(
         .unwrap_or_default();
 
     let audio_pcm_base64 = first_string(&value, &["audio_pcm_base64", "pcm", "audio"]);
+    // The three spellings a capture uses for its own format, beside the three it
+    // uses for its samples. Not `channel` — that word already names the ingest
+    // channel on this struct and a payload saying `"channel":"voice"` would
+    // otherwise be read as a channel COUNT.
+    let audio_sample_rate = first_u64(&value, &["audio_sample_rate", "sample_rate", "sampleRate"])
+        .and_then(|n| u32::try_from(n).ok());
+    let audio_channels = first_u64(&value, &["audio_channels", "channels", "channel_count"])
+        .and_then(|n| u16::try_from(n).ok());
 
     let attachments = value
         .get("files")
@@ -321,6 +396,8 @@ pub fn normalize(
         scope: session.scope,
         topic: topic.map(str::to_string),
         audio_pcm_base64,
+        audio_sample_rate,
+        audio_channels,
         attachments,
     })
 }
@@ -380,6 +457,8 @@ pub fn handle_api_input(
         scope: if scope.trim().is_empty() { default_scope() } else { scope.trim().to_string() },
         topic: None,
         audio_pcm_base64: None,
+        audio_sample_rate: None,
+        audio_channels: None,
         attachments: Vec::new(),
     }
 }
@@ -539,5 +618,81 @@ mod tests {
         .unwrap();
 
         assert!(request.is_untranscribed_voice());
+    }
+
+    /// THE PLAN'S CLOSE CONDITION. A capture that declares 48 kHz is still
+    /// saying 48 kHz by the time stage 2 is handed it.
+    ///
+    /// Stage 1 used to keep the samples and drop everything describing them, so
+    /// this was unanswerable: the request reached stage 2 as base64 and nothing
+    /// else. PLAN-934.01.
+    #[test]
+    fn a_capture_declaring_forty_eight_kilohertz_still_says_so_downstream() {
+        let raw = r#"{"user_id":"mic-1","audio_pcm_base64":"AAECAw==",
+                      "sample_rate":48000,"channels":2}"#;
+        let request = normalize_from_topic(VOICE_CAPTURE_TOPIC, raw, NOW).unwrap();
+
+        assert_eq!(request.audio_sample_rate, Some(48000));
+        assert_eq!(request.audio_channels, Some(2));
+        assert_eq!(
+            request.audio_format(),
+            AudioFormat::Declared { sample_rate: 48000, channels: 2 },
+            "the declared format did not survive normalization"
+        );
+
+        // And it survives the wire on the way to stage 2, which reads this
+        // object off the bus rather than out of a function call.
+        let round_tripped: StructuredRequest =
+            serde_json::from_str(&serde_json::to_string(&request).unwrap()).unwrap();
+        assert_eq!(round_tripped.audio_format(), request.audio_format());
+    }
+
+    /// PCM with no format is `Undeclared`, and `Undeclared` is not 16 kHz mono.
+    ///
+    /// 16 kHz mono is the Voice Hub's own OUTPUT rate, not a promise about what
+    /// a microphone sends in, and a wrong rate does not fail loudly — it
+    /// transcribes something that sounds like speech at the wrong speed. So the
+    /// absence is carried as a fact for a consumer to refuse or announce.
+    #[test]
+    fn pcm_with_no_declared_format_says_undeclared_rather_than_guessing() {
+        let raw = r#"{"user_id":"mic-1","audio_pcm_base64":"AAECAw=="}"#;
+        let request = normalize_from_topic(VOICE_CAPTURE_TOPIC, raw, NOW).unwrap();
+
+        assert_eq!(request.audio_format(), AudioFormat::Undeclared);
+        assert_eq!(request.audio_sample_rate, None);
+        assert_eq!(request.audio_channels, None);
+        assert!(request.is_untranscribed_voice());
+    }
+
+    /// Half a declaration is reported as half a declaration, not rounded up to
+    /// a whole one and not thrown away.
+    #[test]
+    fn one_of_the_two_declared_is_partial_and_keeps_what_was_said() {
+        let raw = r#"{"user_id":"mic-1","pcm":"AAECAw==","sampleRate":"44100"}"#;
+        let request = normalize_from_topic(VOICE_CAPTURE_TOPIC, raw, NOW).unwrap();
+
+        assert_eq!(
+            request.audio_format(),
+            AudioFormat::Partial { sample_rate: Some(44100), channels: None },
+            "a rate that arrived as a form-field string was not read"
+        );
+    }
+
+    /// A request with no audio is `NoAudio`, which is not the same answer as
+    /// audio whose format nobody stated.
+    #[test]
+    fn a_request_with_no_audio_is_not_reported_as_an_undeclared_format() {
+        let request = handle_api_input("u", "s", "", "hello", NOW);
+        assert_eq!(request.audio_format(), AudioFormat::NoAudio);
+    }
+
+    /// `channel` is the ingest channel and never a channel COUNT, and a rate of
+    /// zero is not a declaration.
+    #[test]
+    fn the_ingest_channel_word_is_not_mistaken_for_a_channel_count() {
+        let raw = r#"{"user_id":"mic-1","pcm":"AAECAw==","channel":"voice","sample_rate":0}"#;
+        let request = normalize_from_topic(VOICE_CAPTURE_TOPIC, raw, NOW).unwrap();
+
+        assert_eq!(request.audio_format(), AudioFormat::Undeclared, "{request:?}");
     }
 }
