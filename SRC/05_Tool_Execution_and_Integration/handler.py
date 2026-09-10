@@ -175,3 +175,119 @@ def as_tool_result(execution_result):
         "data": execution_result.get("data"),
         "message": execution_result.get("message"),
     }
+
+
+def _self_test():
+    """Mirrors the `#[cfg(test)]` block in mod.rs, arm for arm.
+
+    THIS FILE USED TO EXIT 0 SAYING NOTHING — `python3 handler.py` defined some
+    functions and stopped, which reads exactly like a suite that passed
+    (PLAN-945.01). `mod.rs` is canonical, so every case here is one of its cases
+    and none of them asserts anything Rust does not.
+
+    THE VOICE HUB IS A STUB, and it is the smallest one the three voice arms
+    need: this stage performs no I/O by design — it RETURNS the bus payloads it
+    wants published — and a hub that really synthesised audio would make the one
+    file in this stage that touches nothing into the one that needs a sound card.
+    """
+
+    class _Hub(object):
+        def __init__(self):
+            self.plugin = "default"
+            self.siren_secs = None
+
+        def synthesize_speech(self, text):
+            return {"plugin_id": self.plugin, "duration_ms": max(1, len(text) * 60)}
+
+        def generate_big_alarm_siren(self, secs):
+            self.siren_secs = secs
+
+        def set_active_plugin(self, plugin_id):
+            if plugin_id not in ("default", "espeak"):
+                raise ValueError("unknown plugin '%s'" % plugin_id)
+            self.plugin = plugin_id
+
+    def run(tool, hub=None, **params):
+        return execute_tool({"tool_name": tool, "parameters": params}, hub)
+
+    hub = _Hub()
+
+    # an_unknown_tool_is_an_error_not_a_success — TOOLS is the whitelist, and a
+    # tool nobody registered must never come back "success" with no side effect.
+    r = run("nope")
+    assert r["status"] == "error", r
+    assert "unknown tool" in r["message"], r
+    assert r["publications"] == [], r
+
+    # every_registry_target_is_a_tool_that_dispatches, and the two conversational
+    # intents are deliberately absent so stage 4 falls through to a response.
+    for intent, tool in REGISTRY.items():
+        assert tool in TOOLS, (intent, tool)
+    assert "greeting" not in REGISTRY
+    assert "general_query" not in REGISTRY
+
+    # voice_speak_returns_a_real_buffer, and synthesis is NOT a bus broadcast.
+    r = run(TOOL_VOICE_SPEAK, hub, text="hello")
+    assert r["status"] == "success", r
+    assert r["data"]["duration_ms"] > 0, r
+    assert r["publications"] == [], r
+
+    # voice_speak_without_text_refuses
+    assert run(TOOL_VOICE_SPEAK, hub)["status"] == "error"
+    # ... and with no hub at all, which is the reference half's own arm.
+    assert run(TOOL_VOICE_SPEAK, None, text="hello")["status"] == "error"
+
+    # the_siren_duration_is_clamped_and_a_non_number_refuses
+    assert run(TOOL_VOICE_ALARM, hub, duration_secs=900)["data"]["duration_secs"] == MAX_SIREN_SECS
+    assert run(TOOL_VOICE_ALARM, hub, duration_secs=0.1)["data"]["duration_secs"] == MIN_SIREN_SECS
+    assert run(TOOL_VOICE_ALARM, hub, duration_secs="soon")["status"] == "error"
+    assert run(TOOL_VOICE_ALARM, hub)["data"]["duration_secs"] == DEFAULT_SIREN_SECS
+
+    # a_cepo_command_becomes_exactly_one_bus_publication
+    r = run(TOOL_CEPO_COMMAND, hub, unit="Rack1", command="Mute", value="true")
+    assert r["status"] == "success", r
+    assert len(r["publications"]) == 1, r
+    assert r["publications"][0]["topic"] == "APK.audio/Cepo/Rack1/Mute/Set", r
+    assert r["publications"][0]["payload"]["value"] == "true", r
+
+    # a_unit_carrying_a_separator_cannot_address_a_rack_nobody_named
+    r = run(TOOL_CEPO_COMMAND, hub, unit="Rack1/../Other", command="Mute", value="1")
+    assert r["status"] == "error", r
+    assert r["publications"] == [], r
+
+    # cepo_status_reports_pending_rather_than_an_answer_it_has_not_heard
+    r = run(TOOL_CEPO_STATUS, hub, unit="Rack1")
+    assert r["data"]["state"] == "pending", r
+    assert r["publications"][0]["topic"] == "APK.audio/Cepo/Rack1/Status/Get", r
+
+    # a_broadcast_outside_the_bench_namespace_is_refused, and so is one carrying
+    # a subscription wildcard — publish is not a subscribe.
+    assert run(TOOL_BUS_BROADCAST, hub, topic="other/thing", message="hi")["status"] == "error"
+    assert run(TOOL_BUS_BROADCAST, hub, topic="APK.audio/Yo/+", message="hi")["status"] == "error"
+    good = run(TOOL_BUS_BROADCAST, hub, topic="APK.audio/Yo/notice", message="hi")
+    assert good["status"] == "success", good
+    assert len(good["publications"]) == 1, good
+
+    # selecting_an_unregistered_plugin_refuses_and_the_default_one_holds. A tool
+    # that THROWS is an error result, never a crash — that is the whole point of
+    # the bare `except` arm in execute_tool.
+    assert run(TOOL_VOICE_SELECT, hub, plugin_id="nope")["status"] == "error"
+    assert hub.plugin == "default"
+    assert run(TOOL_VOICE_SELECT, hub, plugin_id="espeak")["status"] == "success"
+    assert hub.plugin == "espeak"
+
+    # narrowing_to_stage_six_preserves_the_error
+    narrow = as_tool_result(run("nope"))
+    assert narrow["status"] == "error", narrow
+    assert narrow["message"], narrow
+
+    # `route()` IS NOT MIRRORED. mod.rs grew a three-way route -- Dispatch for a
+    # TOOLS name, CommandAction for one of the CMD_* ids stage 4 plans, Unknown
+    # otherwise -- and this half has no such function to test. It is named here
+    # so the gap is on the record rather than looking like an oversight.
+
+    print("stage 5 handler self-test: 12 cases ok")
+
+
+if __name__ == "__main__":
+    _self_test()

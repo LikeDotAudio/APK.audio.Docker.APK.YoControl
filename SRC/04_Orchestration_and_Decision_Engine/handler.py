@@ -121,3 +121,86 @@ def orchestrate_sequence(processed_intent, augmented_context, tool_registry=None
 def orchestrate_task(processed_intent, augmented_context, tool_registry=None):
     """Single-decision entry point: the first step of the sequence the same inputs plan."""
     return orchestrate_sequence(processed_intent, augmented_context, tool_registry)["steps"][0]
+
+
+def _self_test():
+    """Mirrors the `#[cfg(test)]` block in mod.rs, case for case.
+
+    THIS FILE USED TO EXIT 0 SAYING NOTHING. `python3 handler.py` ran the module
+    top to bottom, defined four functions and stopped — which is indistinguishable
+    from a suite that passed, and is exactly the shape of gate PLAN-945.01 was
+    carved about. Stages 1, 2 and 3 already had one; 4, 5 and 6 did not.
+
+    `mod.rs` IS CANONICAL and these cases are ITS cases, in its order. Where the
+    two halves differ the Python half is wrong, so a case here that asserts
+    something Rust does not is worse than no case at all.
+    """
+    context = {"history": ["Yo"], "knowledge_snippets": []}
+
+    def intent(name, **entities):
+        return {"intent": name, "entities": entities, "clean_text": ""}
+
+    # registry_declares_the_four_system_tools
+    assert [t["name"] for t in DEFAULT_TOOL_REGISTRY] == [
+        "Voice Synth", "CEPO Rack Control", "Big Alarm", "Database Query",
+    ], DEFAULT_TOOL_REGISTRY
+
+    # a_conversational_intent_routes_straight_to_response_generation
+    plan = orchestrate_sequence(intent("general_query"), context)
+    assert plan["resolved_tool"] is None, plan
+    assert len(plan["steps"]) == 1, plan
+    assert plan["steps"][0]["action"] == "GENERATE_RESPONSE", plan
+
+    # a_parameterless_tool_plans_execute_then_generate
+    plan = orchestrate_sequence(intent("alarm"), context)
+    assert plan["resolved_tool"] == "Big Alarm", plan
+    assert len(plan["steps"]) == 2, plan
+    assert plan["steps"][0]["action"] == "EXECUTE_TOOL", plan
+    assert plan["steps"][0]["tool_name"] == "CMD_BIG_ALARM", plan
+    assert plan["steps"][0]["parameters"] == {}, plan
+    assert plan["steps"][1]["action"] == "GENERATE_RESPONSE", plan
+
+    # a_tool_with_unmet_parameters_asks_instead_of_guessing
+    plan = orchestrate_sequence(intent("audio_control", target="master"), context)
+    step = plan["steps"][0]
+    assert step["action"] == "REQUEST_CLARIFICATION", plan
+    assert step["tool_name"] == "CEPO Rack Control", plan
+    assert step["missing_parameters"] == ["value"], plan
+
+    # a_blank_parameter_counts_as_missing — the entity bag is user-derived, so
+    # whitespace is an absence and not a value.
+    plan = orchestrate_sequence(intent("database_query", query="   "), context)
+    assert plan["steps"][0]["action"] == "REQUEST_CLARIFICATION", plan
+
+    # a_tool_receives_only_the_parameters_it_declared
+    plan = orchestrate_sequence(
+        intent("audio_control", target="master", value="+3", session_token="s3cret"), context)
+    params = plan["steps"][0]["parameters"]
+    assert len(params) == 2, params
+    assert "session_token" not in params, params
+
+    # every_sequence_ends_in_a_terminal_step — a tool step is never last, or a
+    # tool result reaches the room unnarrated.
+    for name in ("general_query", "alarm", "audio_control", "database_query"):
+        steps = orchestrate_sequence(intent(name), context)["steps"]
+        assert steps, name
+        assert steps[-1]["action"] in ("GENERATE_RESPONSE", "REQUEST_CLARIFICATION"), (name, steps)
+
+    # orchestrate_task_agrees_with_the_sequence_it_summarises
+    parsed = intent("alarm")
+    assert orchestrate_task(parsed, context) == orchestrate_sequence(parsed, context)["steps"][0]
+
+    # the_flat_intent_map_covers_every_declared_intent. Rust builds the map with
+    # `as_intent_map()`; this half has no such function, so the same fact is
+    # asserted off the registry it would be built from — eight intents across
+    # four tools, and `alarm` reaching CMD_BIG_ALARM.
+    declared = [i for tool in DEFAULT_TOOL_REGISTRY for i in tool["intents"]]
+    assert len(declared) == 8, declared
+    assert len(set(declared)) == 8, "two tools claim one intent; resolve_tool would pick by order"
+    assert resolve_tool("alarm", DEFAULT_TOOL_REGISTRY)["handler"] == "CMD_BIG_ALARM"
+
+    print("stage 4 handler self-test: 9 cases ok")
+
+
+if __name__ == "__main__":
+    _self_test()

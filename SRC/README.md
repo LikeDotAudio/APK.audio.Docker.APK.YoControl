@@ -55,7 +55,8 @@ orchestrator that plans a tool the executor refuses; the refusal is correct, so
 nothing looks broken until a user's intent quietly stops doing anything.
 
 ```bash
-python3 "APK:DOCKERS/APK:Yo/SRC/stage_parity.py"
+python3 "APK:DOCKERS/APK:Yo/SRC/stage_parity.py"              # constants
+python3 "APK:DOCKERS/APK:Yo/SRC/stage_parity.py" --self-tests # constants + behaviour
 ```
 
 compares every constant both halves declare by name, across all six stages, and
@@ -64,6 +65,18 @@ shared constant is covered the day it is spelled the same on both sides, and a
 stage that declares none is reported rather than failed. Only the intersection is
 compared, deliberately — each half legitimately has private helpers the other does
 not need, and a checker that demanded symmetry is one nobody could keep green.
+
+**Constant parity is not behaviour parity.** Two halves can agree on every name
+and still route a turn differently, so each `handler.py` carries a
+`_self_test()` mirroring its `mod.rs` `#[cfg(test)]` block case for case, run by
+`--self-tests` above. Three of the six had none until PLAN-945.01: they exited 0
+having asserted nothing, which is indistinguishable from a suite that passed.
+`--self-tests` therefore treats a handler that runs and prints NOTHING as a
+failure rather than a pass — the silence is the defect it exists to surface.
+Writing the missing three found a real disagreement on the spot: stage 6's
+Python half had never carried the `room` that `mod.rs` has addressed replies
+with since PLAN-923.02, so the reference implementation described a YO that
+answered every seat in the building whatever room had asked.
 
 ### What `handler.py` is NOT, said plainly
 

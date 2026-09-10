@@ -25,11 +25,22 @@ demanded symmetry would be a checker nobody could keep green.
 
     python3 "APK:DOCKERS/APK:Yo/SRC/stage_parity.py"          # exit 1 on a mismatch
     python3 "APK:DOCKERS/APK:Yo/SRC/stage_parity.py" --quiet  # only the failures
+    python3 "APK:DOCKERS/APK:Yo/SRC/stage_parity.py" --self-tests   # + run each handler.py
+
+AND IT RUNS THE PYTHON HALVES, with `--self-tests`. Constant parity is not
+behaviour parity: two halves can agree on every name and still route a turn
+differently, which is why each `handler.py` carries a `_self_test()` mirroring
+its `mod.rs` `#[cfg(test)]` block. Three of the six had none and exited 0 saying
+nothing -- indistinguishable from a suite that passed, which is the shape of
+gate PLAN-945.01 was carved about. A handler that prints nothing at all is
+REPORTED HERE AS SILENT rather than counted as a pass, because that is exactly
+the state this flag exists to make visible.
 """
 
 import ast
 import os
 import re
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -166,8 +177,33 @@ def compare(stage_dir):
     return failures, '%d shared constant(s) compared' % len(shared)
 
 
+def run_self_test(folder):
+    """Run one stage's `handler.py` as `__main__`. Returns (ok, note).
+
+    A CHILD PROCESS AND NOT AN IMPORT. The six handlers are six modules all
+    called `handler`, sitting in folders whose names begin with a digit -- not
+    importable side by side without rewriting `sys.modules` between them, which
+    is a trick a checker should not be doing. `python3 handler.py` is also the
+    exact command the file's own `__main__` guard is written for, so this runs
+    what a person running it would run.
+    """
+    path = os.path.join(folder, 'handler.py')
+    if not os.path.exists(path):
+        return True, 'no handler.py'
+    proc = subprocess.run([sys.executable, path], cwd=folder,
+                          capture_output=True, text=True)
+    out = (proc.stdout + proc.stderr).strip()
+    if proc.returncode != 0:
+        return False, out or ('exit %d with no output' % proc.returncode)
+    if not out:
+        # Exit 0 with nothing said is the defect, not the pass.
+        return False, 'ran and asserted nothing -- give it a `_self_test()`'
+    return True, out.splitlines()[-1]
+
+
 def main(argv):
     quiet = '--quiet' in argv
+    self_tests = '--self-tests' in argv
     stages = sorted(d for d in os.listdir(HERE)
                     if os.path.isdir(os.path.join(HERE, d)) and re.match(r'^\d\d_', d))
     if not stages:
@@ -185,12 +221,31 @@ def main(argv):
         elif not quiet:
             print('ok   %-45s %s' % (stage, note))
 
+    silent = 0
+    if self_tests:
+        if not quiet:
+            print()
+        for stage in stages:
+            ok, note = run_self_test(os.path.join(HERE, stage))
+            if ok:
+                if not quiet:
+                    print('ok   %-45s %s' % (stage, note))
+            else:
+                silent += 1
+                print('FAIL %s' % stage)
+                for line in note.splitlines():
+                    print('       %s' % line)
+
     if failed:
         print('\n%d stage(s) disagree. mod.rs is canonical: move handler.py to it.'
               % failed, file=sys.stderr)
+    if silent:
+        print('\n%d handler.py self-test(s) failed or said nothing.' % silent, file=sys.stderr)
+    if failed or silent:
         return 1
     if not quiet:
-        print('\n%d stage(s) checked, no disagreement.' % len(stages))
+        print('\n%d stage(s) checked, no disagreement%s.'
+              % (len(stages), ' and every self-test ran' if self_tests else ''))
     return 0
 
 
