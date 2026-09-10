@@ -534,10 +534,13 @@ fn current_time_ms() -> u64 {
 /// its own, because it holds no engine. Stage 4's `ToolRegistry::default_registry()` hands back the crate's own
 /// `CMD_*` handler ids (see that module's header), not Stage 5's `TOOLS` names, so a
 /// resolved tool step is threaded into `command_action` for the dispatch this file
-/// already runs on `CMD_BIG_ALARM` regardless of whether Stage 5 recognises the id —
-/// today it never does, which `execute_tool` reports as an honest `unknown tool` error
-/// rather than silently succeeding (`PLAN-1059.01`). `CMD_CEPO_RACK` and `CMD_DB_QUERY` can
-/// now resolve the same way and this file dispatches neither (`PLAN-1060.01`).
+/// already runs on `CMD_BIG_ALARM`. Stage 5 recognises none of those ids and is no longer
+/// asked to: `tool_execution_integration::route` says which dispatcher owns a step, and a
+/// `CommandAction` is skipped here deliberately (`PLAN-1059.01`). It used to be handed over
+/// anyway and refused as `unknown tool`, which Stage 6 then read out to the room as the answer
+/// to what was asked — while the siren the id had already triggered was sounding.
+/// `CMD_CEPO_RACK` and `CMD_DB_QUERY` resolve the same way and this file dispatches neither
+/// (`PLAN-1060.01`).
 fn run_pipeline(user_id: &str, room: &str, text: &str, now_ms: u64, history: Vec<String>) -> (String, Option<String>, bool) {
     // THE ROOM IS BOTH THE SESSION AND THE SCOPE HERE, and it is passed twice on
     // purpose rather than conflated into one argument (`PLAN-923.02`). The chat
@@ -562,7 +565,13 @@ fn run_pipeline(user_id: &str, room: &str, text: &str, now_ms: u64, history: Vec
     for step in &plan.steps {
         if let orchestration_decision_engine::ExecutionPlan::ExecuteTool { tool_name, parameters } = step {
             command_action = Some(tool_name.clone());
-            tool_result = Some(tool_execution_integration::execute_tool(tool_name, parameters));
+            // A `CMD_*` id belongs to the command-action dispatch above, not to Stage 5. It is
+            // skipped rather than refused, because a refusal here is narrated to the user as the
+            // answer to what they asked. An id in neither vocabulary is still handed over, and
+            // still comes back as the error it is.
+            if tool_execution_integration::route(tool_name) != tool_execution_integration::Route::CommandAction {
+                tool_result = Some(tool_execution_integration::execute_tool(tool_name, parameters));
+            }
         }
     }
 

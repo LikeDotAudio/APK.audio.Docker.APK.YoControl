@@ -16,6 +16,27 @@
 //!
 //! An unknown tool is an ERROR, never a success. `TOOLS` is the whitelist, and
 //! nothing dispatches by string that is not in it.
+//!
+//! # THE STAGE 4 SEAM: A `CMD_*` ID IS NOT A TOOL NAME (`PLAN-1059.01`)
+//!
+//! Stage 4 hands every `ExecuteTool` step a `handler` off the crate's `CMD_*`
+//! command-action vocabulary, and this stage's names are dotted. That is not a
+//! mistake in either module, because the two vocabularies address two different
+//! dispatchers: `src/main.rs` matches `CMD_BIG_ALARM` and fires the siren and
+//! the SOS broadcast itself, and `src/chat_engine.rs` emits the same id off its
+//! own literal matcher without Stage 4 involved at all. Renaming Stage 4's
+//! handlers to `TOOLS` names would not remove the second dispatcher; it would
+//! only stop it firing.
+//!
+//! **So a `CMD_*` id must not be handed to `execute_tool`.** It is not an
+//! unknown tool — it is a known step that a different dispatcher owns, and the
+//! difference matters because Stage 6 narrates a `ToolResult` error VERBATIM to
+//! the user: driving `"there is a fire in the booth"` through the pipeline used
+//! to answer `"unknown tool 'CMD_BIG_ALARM'; registered tools are …"` while the
+//! siren was in fact sounding. A caller threading a Stage 4 step into this stage
+//! asks [`route`] first, and a [`Route::CommandAction`] is skipped deliberately
+//! rather than refused. [`Route::Unknown`] keeps its teeth: an id that is in
+//! neither vocabulary is still an error, and still reaches the user as one.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -45,6 +66,49 @@ pub const TOOLS: &[&str] = &[
     TOOL_CEPO_STATUS,
     TOOL_BUS_BROADCAST,
 ];
+
+/// The `CMD_*` handler ids this stage KNOWS ABOUT AND DELIBERATELY DOES NOT RUN.
+///
+/// Each is dispatched by `src/main.rs`'s command-action match or is declared by
+/// Stage 4 and dispatched nowhere yet. This list is a second spelling of Stage
+/// 4's `ToolRegistry::default_registry()` handlers, and
+/// `every_stage_four_handler_routes_somewhere` is what stops the two drifting:
+/// a fifth handler added over there fails that test here until it is routed.
+///
+/// `CMD_BIG_ALARM` is the one that shows why this cannot be a mapping to
+/// `TOOL_VOICE_ALARM` instead. `src/main.rs` already generates and publishes the
+/// siren on that id; dispatching `voice.alarm_siren` here as well would sound it
+/// twice for one sentence.
+pub const COMMAND_ACTIONS: &[&str] = &[
+    "CMD_SAY",
+    "CMD_CEPO_RACK",
+    "CMD_BIG_ALARM",
+    "CMD_DB_QUERY",
+];
+
+/// What one id handed to this stage turns out to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// A name in [`TOOLS`]. Hand it to `execute_tool`.
+    Dispatch,
+    /// A `CMD_*` id in [`COMMAND_ACTIONS`]. Another dispatcher owns it; skip it
+    /// here, and do not narrate anything about it.
+    CommandAction,
+    /// In neither vocabulary. Still an error, and still worth saying out loud.
+    Unknown,
+}
+
+/// Which dispatcher owns `id` — the question a caller at the Stage 4/5 seam has
+/// to answer before it calls `execute_tool`. See this module's header.
+pub fn route(id: &str) -> Route {
+    if ToolExecutor::knows(id) {
+        Route::Dispatch
+    } else if COMMAND_ACTIONS.contains(&id) {
+        Route::CommandAction
+    } else {
+        Route::Unknown
+    }
+}
 
 /// Every topic this stage will emit sits under this prefix. A tool that accepts a
 /// caller-supplied topic is checked against it rather than trusted.
@@ -470,6 +534,37 @@ mod tests {
         // Intents with no side effect must fall through to stage 6, not to a tool.
         assert!(!ToolExecutor::registry().contains_key("greeting"));
         assert!(!ToolExecutor::registry().contains_key("general_query"));
+    }
+
+    /// The Stage 4/5 seam, as a test rather than as prose (`PLAN-1059.01`).
+    ///
+    /// Every handler Stage 4 declares must be owned by one dispatcher or the
+    /// other. A handler owned by neither reaches `execute_tool`, is refused, and
+    /// Stage 6 reads the refusal out to the user as the answer to what they
+    /// asked — which is how an alarm that fired correctly was reported as a
+    /// plumbing failure.
+    #[test]
+    fn every_stage_four_handler_routes_somewhere() {
+        use crate::orchestration_decision_engine::ToolRegistry;
+
+        for tool in ToolRegistry::default_registry().tools() {
+            assert_ne!(
+                route(&tool.handler),
+                Route::Unknown,
+                "Stage 4 declares handler {} that neither dispatcher owns",
+                tool.handler
+            );
+        }
+
+        // And the skip list is not a place to hide a name this stage should be
+        // running: the two vocabularies are disjoint by construction.
+        for id in COMMAND_ACTIONS {
+            assert!(!TOOLS.contains(id), "{id} is in both vocabularies");
+        }
+
+        // An id in neither keeps its teeth.
+        assert_eq!(route("CMD_NO_SUCH_THING"), Route::Unknown);
+        assert_eq!(route(TOOL_VOICE_SPEAK), Route::Dispatch);
     }
 
     #[test]

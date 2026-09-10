@@ -15,6 +15,14 @@
 //!   (`src/chat_engine.rs`), not new names. `CMD_BIG_ALARM` and `CMD_SAY` are dispatched by
 //!   `src/main.rs` today; `CMD_CEPO_RACK` and `CMD_DB_QUERY` are declared here and dispatched
 //!   nowhere yet — see PLAN-921.01.
+//! - **They are therefore NOT Stage 5's `TOOLS` names, and handing one to
+//!   `tool_execution_integration::execute_tool` is a defect, not a lookup** (`PLAN-1059.01`).
+//!   The ruling and the reason live in Stage 5's header, which owns the whitelist; a caller
+//!   threading a step from here into there asks `tool_execution_integration::route` first, and
+//!   `tool_execution_integration::COMMAND_ACTIONS` is the list that must keep naming every
+//!   `handler` below. The two vocabularies stay separate because `src/chat_engine.rs` emits
+//!   the same `CMD_*` ids without this stage involved, so renaming them here would not remove
+//!   the other dispatcher — it would only stop it firing.
 //! - Required parameters are checked *before* a tool step is emitted. A tool whose parameters
 //!   are missing yields `RequestClarification`, never a half-formed call.
 
