@@ -64,3 +64,27 @@ shared constant is covered the day it is spelled the same on both sides, and a
 stage that declares none is reported rather than failed. Only the intersection is
 compared, deliberately — each half legitimately has private helpers the other does
 not need, and a checker that demanded symmetry is one nobody could keep green.
+
+### What `handler.py` is NOT, said plainly
+
+It is a **specification**, and the three things that look like neglect are the
+consequences of that rather than gaps in it:
+
+- **Nothing imports it.** `grep -rn "handler" --include=*.py` over this
+  repository finds no importer of any of the six, and that is correct: an
+  importable Python stage would be a second implementation, and the paragraph
+  above says there is one implementation.
+- **It owes no test suite.** The Rust half carries the unit tests because the
+  Rust half is what runs. A pytest suite mirroring them case for case would be
+  testing a document, and the thing actually worth holding — that the two halves
+  say the same thing — is what `stage_parity.py` holds.
+- **It is not in the runtime image.** `Docker/Dockerfile` copies the six stage
+  folders into the BUILDER, because `src/main.rs` mounts each stage's `mod.rs`
+  with `#[path]` and cannot compile without them; `handler.py` rides along in
+  that copy and goes no further. The runtime stage copies exactly one file, the
+  binary.
+
+The alternative was to delete all six and let each stage's `README.md` carry the
+contract in prose. That was refused for the reason `stage_parity.py` exists: prose
+cannot be compared to `mod.rs` by a program, and this contract had already drifted
+once while a sentence was holding it. PLAN-942.01, closing PLAN-933.01's step 1.

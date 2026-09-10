@@ -5,19 +5,58 @@ FROM rust:1.85-bookworm AS builder
 
 WORKDIR /usr/src/apk-yo
 
-# Copy dependency manifests first for build caching
+# The manifest AND THE LOCK. Without `Cargo.lock` in the context the builder
+# re-resolves every dependency at image build time, so the lock file committed
+# beside this one describes a build that never happened and two images built
+# from one commit a month apart are two different programs. PLAN-952.01.
 COPY Cargo.toml Cargo.toml
+COPY Cargo.lock Cargo.lock
 
-# Create dummy main.rs to build dependencies
-RUN mkdir src && echo "fn main() {}" > src/main.rs
-RUN cargo build --release
-RUN rm -f target/release/deps/apk_yo*
+# NO DEPENDENCY-CACHE LAYER, and its absence is deliberate. There was one: a
+# dummy `src/main.rs` holding `fn main() {}`, built first to warm the dependency
+# cache and then overwritten by the real source. It could not do its job here —
+# the real crate is six stage folders the dummy layer never saw, so the warm
+# build compiled an empty main against the same dependency set and the real
+# build failed one step further down, with the trick standing between the reader
+# and the reason. A caching layer that cannot cache the thing it is in front of
+# buys nothing and hides a failure. If this build gets slow, the fix is a cache
+# mount, not a fake crate.
 
-# Copy actual source code
+# Copy actual source code.
+#
+# `src/` IS NOT THE SOURCE. `src/main.rs` mounts all six stages with
+# `#[path = "../NN_Stage_Name/mod.rs"]`, so the stage folders are compilation
+# units that live BESIDE `src/` rather than inside it, and a build context that
+# copies only `src` cannot compile at all:
+#
+#     error: couldn't read `src/../01_User_Interface_and_Input_Collection/mod.rs`:
+#            No such file or directory (os error 2)
+#
+# That was this image's state until 2026-09-10 -- reproduced by copying exactly
+# what the two lines above copy into an empty directory and running `cargo
+# check`. Six explicit lines rather than a wildcard: `COPY 0*/ ./` FLATTENS its
+# sources into the destination and would lose the very folder names `#[path]`
+# names. PLAN-942.01.
+#
+# The stage folders also carry a `handler.py` and a `README.md` each. Both ride
+# along into the BUILDER and neither reaches the runtime image, which copies one
+# file -- the binary. The Python half is the readable statement of each stage's
+# contract, held against the Rust by `SRC/stage_parity.py`; it is not something
+# the container runs. `SRC/README.md` says so.
 COPY src src
+COPY 01_User_Interface_and_Input_Collection 01_User_Interface_and_Input_Collection
+COPY 02_Preprocessing_and_NLP 02_Preprocessing_and_NLP
+COPY 03_Context_Assembly_and_RAG 03_Context_Assembly_and_RAG
+COPY 04_Orchestration_and_Decision_Engine 04_Orchestration_and_Decision_Engine
+COPY 05_Tool_Execution_and_Integration 05_Tool_Execution_and_Integration
+COPY 06_Core_Reasoning_and_Response_LLM 06_Core_Reasoning_and_Response_LLM
 
-# Build application binary
-RUN cargo build --release
+# Build application binary.
+#
+# --locked: build the resolution `Cargo.lock` names, or fail saying so. Without
+# it the flag above is only half kept — the lock is copied in and then allowed
+# to be rewritten by the build it was supposed to pin.
+RUN cargo build --release --locked
 
 # ---------- Runtime Stage ----------
 FROM debian:bookworm-slim AS runtime
