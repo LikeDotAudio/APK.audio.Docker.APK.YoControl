@@ -3,8 +3,8 @@ version: '3.8'
 services:
   apk-yo:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ../SRC
+      dockerfile: ../Docker/Dockerfile
     container_name: apk-yo
     restart: unless-stopped
     ports:
