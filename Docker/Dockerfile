@@ -32,9 +32,8 @@ COPY Cargo.lock Cargo.lock
 #     error: couldn't read `src/../01_User_Interface_and_Input_Collection/mod.rs`:
 #            No such file or directory (os error 2)
 #
-# That was this image's state until 2026-09-10 -- reproduced by copying exactly
-# what the two lines above copy into an empty directory and running `cargo
-# check`. Six explicit lines rather than a wildcard: `COPY 0*/ ./` FLATTENS its
+# That was this image's state until 2026-09-10 -- reproduced by copying the
+# manifest and `src/` alone into an empty directory and running `cargo check`. Six explicit lines rather than a wildcard: `COPY 0*/ ./` FLATTENS its
 # sources into the destination and would lose the very folder names `#[path]`
 # names. PLAN-942.01.
 #
