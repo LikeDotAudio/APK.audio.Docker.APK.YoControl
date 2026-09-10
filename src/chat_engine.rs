@@ -248,36 +248,12 @@ impl YoChatEngine {
                 Some("CMD_BUS_YO_ECHO".to_string()),
                 false,
             )
-        } else if lower.contains("cepo") || lower.contains("rack") || lower.contains("executive") {
-            (
-                format!("Yo {}! CEPO (Executive Level Rack Unit) status: ONLINE & connected on the top-level bus.", sender),
-                Some("INTENT_CEPO_RACK".to_string()),
-                false,
-            )
-        } else if lower.contains("who are you") || lower.contains("what is yo") {
-            (
-                "Yo! I am YO — the system Voice Synth and Chat Engine managing top-level device chat and alert broadcasts for APK.audio.".to_string(),
-                Some("INTENT_WHO_AM_I".to_string()),
-                false,
-            )
-        } else if lower.contains("hello") || lower.contains("hi") || lower.contains("hey") {
-            (
-                format!("Yo {}! Welcome to room '{}'. Type `/help` to see what I can do!", sender, room_name),
-                Some("INTENT_GREETING".to_string()),
-                false,
-            )
-        } else if lower.contains("audio") || lower.contains("mixer") || lower.contains("fader") || lower.contains("mute") {
-            (
-                format!("Yo {}! Audio control signal for '{}' acknowledged. Dispatching to bus.", sender, room_name),
-                Some("INTENT_AUDIO_CONTROL".to_string()),
-                false,
-            )
         } else {
-            (
-                format!("Yo {}! Voice Synth received: \"{}\"", sender, trimmed),
-                Some("INTENT_CHAT_ECHO".to_string()),
-                false,
-            )
+            // Everything that is not a slash command, the alert shortcut above, or the
+            // literal "yo" greeting goes through the six-stage pipeline (`PLAN-927.01`):
+            // Stage 2 predicts the intent this block used to guess by keyword match,
+            // Stage 4 decides whether it resolves to a tool, and Stage 6 writes the reply.
+            crate::run_pipeline(sender, room_name, trimmed, current_time_ms())
         }
     }
 

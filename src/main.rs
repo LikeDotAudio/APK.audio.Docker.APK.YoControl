@@ -524,3 +524,67 @@ fn current_time_ms() -> u64 {
         .unwrap_or_default()
         .as_millis() as u64
 }
+
+/// The six-stage pipeline's one call site (`PLAN-927.01`). `chat_engine.rs`'s literal
+/// matcher stays authoritative for slash commands, the alert-keyword shortcut and the
+/// exact-match "yo" greeting — this runs only for the free text none of those claims,
+/// which is what Stages 2, 4 and 6 exist to read. Stage 3's `history` is empty here:
+/// wiring `YoChatEngine::get_room_history` into it belongs to `PLAN-953.01`, not this
+/// call site. Stage 4's `ToolRegistry::default_registry()` hands back the crate's own
+/// `CMD_*` handler ids (see that module's header), not Stage 5's `TOOLS` names, so a
+/// resolved tool step is threaded into `command_action` for the dispatch this file
+/// already runs on `CMD_BIG_ALARM` regardless of whether Stage 5 recognises the id —
+/// today it never does, which `execute_tool` reports as an honest `unknown tool` error
+/// rather than silently succeeding (`PLAN-1059.01`). `CMD_CEPO_RACK` and `CMD_DB_QUERY` can
+/// now resolve the same way and this file dispatches neither (`PLAN-1060.01`).
+fn run_pipeline(user_id: &str, session_id: &str, text: &str, now_ms: u64) -> (String, Option<String>, bool) {
+    let structured = user_interface_input::handle_api_input(user_id, session_id, text, now_ms);
+    let request = structured.as_user_request();
+
+    let processed_intent = preprocessing_nlp::process_nlp(request);
+    let augmented_context =
+        context_assembly_rag::assemble_context(request, &processed_intent, Vec::new(), Vec::new());
+
+    let registry = orchestration_decision_engine::ToolRegistry::default_registry();
+    let plan =
+        orchestration_decision_engine::orchestrate_sequence(&processed_intent, &augmented_context, &registry);
+
+    let mut command_action = None;
+    let mut tool_result = None;
+    for step in &plan.steps {
+        if let orchestration_decision_engine::ExecutionPlan::ExecuteTool { tool_name, parameters } = step {
+            command_action = Some(tool_name.clone());
+            tool_result = Some(tool_execution_integration::execute_tool(tool_name, parameters));
+        }
+    }
+
+    let output =
+        core_reasoning_response_llm::generate_response(request, &augmented_context, tool_result.as_ref());
+    let is_alert = command_action.as_deref() == Some("CMD_BIG_ALARM");
+
+    (output.content, command_action, is_alert)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_raw_string_drives_all_six_stages_and_a_response_comes_out() {
+        let (content, command_action, is_alert) =
+            run_pipeline("operator-1", "studio-a", "what is the weather in the booth", 1_757_000_000_000);
+
+        assert_eq!(content, "Yo! Responding to prompt: \"what is the weather in the booth\"");
+        assert_eq!(command_action, None);
+        assert!(!is_alert);
+    }
+
+    #[test]
+    fn free_text_alarm_language_resolves_to_the_big_alarm_handler_id() {
+        let (_, command_action, is_alert) =
+            run_pipeline("operator-1", "studio-a", "there is a fire in the booth", 1_757_000_000_000);
+
+        assert_eq!(command_action, Some("CMD_BIG_ALARM".to_string()));
+        assert!(is_alert);
+    }
+}
