@@ -186,5 +186,45 @@
       "1000",
       "hz"
     ]
+  },
+  {
+    "text": "the password is hunter2, do not tell anyone",
+    "clean_text": "the password is [REDACTED:CREDENTIAL], do not tell anyone",
+    "intent": "general_query",
+    "entities": {},
+    "redactions": [
+      "CREDENTIAL"
+    ],
+    "tokens": [
+      "the",
+      "password",
+      "is",
+      "redacted:credential",
+      "do",
+      "not",
+      "tell",
+      "anyone"
+    ]
+  },
+  {
+    "text": "ship the spare fader to 25 Adelaide St W, M5H 1Y2",
+    "clean_text": "ship the spare fader to 25 Adelaide St W, [REDACTED:POSTAL]",
+    "intent": "audio_control",
+    "entities": {},
+    "redactions": [
+      "POSTAL"
+    ],
+    "tokens": [
+      "ship",
+      "the",
+      "spare",
+      "fader",
+      "to",
+      "25",
+      "adelaide",
+      "st",
+      "w",
+      "redacted:postal"
+    ]
   }
 ]

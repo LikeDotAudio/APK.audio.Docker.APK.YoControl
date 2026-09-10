@@ -13,6 +13,9 @@ Constraints that are not obvious:
     come back from `analyze()` instead, so adding detail here cannot break them.
   * `intent` is a contract string: Stage 4 keys its tool registry on it.
   * Nothing masked may return as an entity value.
+  * Redaction is BEST EFFORT over the shapes listed in `DEFAULT_REDACTIONS`,
+    not a PII boundary. See the README: personal names, street addresses and
+    sensitive free text are not detected and do reach `clean_text`.
   * `nlp_fixtures.json` beside this file is the table BOTH halves are held to.
     `cargo test` asserts the Rust against it; `python3 handler.py` asserts this.
     They cannot drift without one of them going red.
@@ -42,6 +45,23 @@ GREETING_WORDS = ("yo", "hi", "hey", "hello", "howdy", "greetings")
 
 PLACE_WORDS = ("studio", "room", "rack", "booth", "bay", "control")
 REDACTED_PREFIX = "REDACTED"
+
+# Every kind `redact_pii()` knows how to mask, and the policy it uses when the
+# caller does not name one. A caller that needs a kind left alone — a dispatch
+# room that must keep the phone number — passes a narrower tuple.
+DEFAULT_REDACTIONS = ("ACCOUNT", "CREDENTIAL", "EMAIL", "IP", "MAC", "PHONE",
+                      "POSTAL", "SECRET")
+
+# A credential a person states in prose has no shape at all: "hunter2" is seven
+# characters. What is recognizable is the word in front of it.
+CREDENTIAL_WORDS = ("password", "passwd", "passphrase", "pwd", "token", "secret",
+                    "apikey", "credential", "credentials", "pin", "key")
+CREDENTIAL_LINKS = ("is", "was", "=", ":")
+
+# Canadian postal codes never use these letters; excluding them keeps a three
+# character device label from being read as half a postal code.
+POSTAL_EXCLUDED = "DFIOQU"
+POSTAL_EXCLUDED_FIRST = "WZ"
 
 TOKEN_EXTRA = "+-._:/#%"
 LEAD_PUNCTUATION = "([{\"'<"
@@ -174,27 +194,116 @@ def _looks_like_date(core):
     )
 
 
+def _is_ascii_digit(ch):
+    return "0" <= ch <= "9"
+
+
+def _is_postal_letter(ch, first=False):
+    up = ch.upper()
+    return (
+        "A" <= up <= "Z"
+        and up not in POSTAL_EXCLUDED
+        and not (first and up in POSTAL_EXCLUDED_FIRST)
+    )
+
+
+def _is_postal_head(core):
+    """`M5H` — the forward sortation area."""
+    return (
+        len(core) == 3
+        and _is_postal_letter(core[0], True)
+        and _is_ascii_digit(core[1])
+        and _is_postal_letter(core[2])
+    )
+
+
+def _is_postal_tail(core):
+    """`1Y2` — the local delivery unit."""
+    return (
+        len(core) == 3
+        and _is_ascii_digit(core[0])
+        and _is_postal_letter(core[1])
+        and _is_ascii_digit(core[2])
+    )
+
+
+def _is_postal_code(core):
+    """`M5H1Y2` written closed up."""
+    return len(core) == 6 and _is_postal_head(core[:3]) and _is_postal_tail(core[3:])
+
+
 def _placeholder(kind):
     return "[%s:%s]" % (REDACTED_PREFIX, kind)
 
 
-def redact_pii(text):
-    """Mask everything that must not reach the transcript, the vector store or
-    the model. Returns `(masked_text, sorted_kinds)`.
+def _prose_pass(words, note, kinds):
+    """Mask what a PERSON writes rather than what a machine does: a credential
+    named in prose, and a postal code split over two words.
 
-    Two passes, and the order is load-bearing: the word pass takes the shapes
-    that are self-contained (an IPv4 is redacted before its twelve digits could
-    be read as a phone number), then the dial pass takes number sequences that
-    span whitespace — `(416) 555 1234` is three words and one phone number.
+    Runs before the shape passes. `the password is hunter2` carries no shape any
+    of them can see — seven characters is not a `SECRET` — so the only signal is
+    the word in front of it. Over-masking is the safe direction here: `the
+    secret is out` loses "out", and that is the trade this pass makes on
+    purpose.
     """
-    kinds = []
+    out, i = [], 0
+    while i < len(words):
+        lead, core, trail = _split_affixes(words[i])
+        target = -1
+        if "CREDENTIAL" in kinds and core.rstrip(":=").lower() in CREDENTIAL_WORDS:
+            if core.endswith(":") or core.endswith("="):
+                target = i + 1
+            elif i + 1 < len(words) and _split_affixes(words[i + 1])[1].lower() in CREDENTIAL_LINKS:
+                target = i + 2
+        if 0 <= target < len(words):
+            t_lead, t_core, t_trail = _split_affixes(words[target])
+            if t_core:
+                note("CREDENTIAL")
+                out.extend(words[i:target])
+                out.append(t_lead + _placeholder("CREDENTIAL") + t_trail)
+                i = target + 1
+                continue
+        if "POSTAL" in kinds:
+            if _is_postal_code(core):
+                note("POSTAL")
+                out.append(lead + _placeholder("POSTAL") + trail)
+                i += 1
+                continue
+            if _is_postal_head(core) and i + 1 < len(words):
+                n_lead, n_core, n_trail = _split_affixes(words[i + 1])
+                if not n_lead and _is_postal_tail(n_core):
+                    note("POSTAL")
+                    out.append(lead + _placeholder("POSTAL") + n_trail)
+                    i += 2
+                    continue
+        out.append(words[i])
+        i += 1
+    return out
+
+
+def redact_pii(text, kinds=DEFAULT_REDACTIONS):
+    """Mask the kinds `kinds` names — everything in `DEFAULT_REDACTIONS` unless
+    the caller narrows it. Returns `(masked_text, sorted_hit_kinds)`.
+
+    BEST EFFORT, not a boundary: what is masked is the eight shapes below and
+    nothing else. A personal name, a street address or a sentence about
+    somebody's health reaches `clean_text` intact.
+
+    Three passes, and the order is load-bearing: the prose pass first, so `the
+    password is 4111111111111111` is a CREDENTIAL rather than an ACCOUNT; then
+    the word pass for the shapes that are self-contained (an IPv4 is masked
+    before its twelve digits could be read as a phone number); then the dial
+    pass for number sequences that span whitespace — `(416) 555 1234` is three
+    words and one phone number.
+    """
+    hits = []
 
     def note(kind):
-        if kind not in kinds:
-            kinds.append(kind)
+        if kind not in hits:
+            hits.append(kind)
 
     words = []
-    for word in text.split(" "):
+    for word in _prose_pass(text.split(" "), note, kinds):
         lead, core, trail = _split_affixes(word)
         kind = None
         if _is_email(core):
@@ -207,6 +316,8 @@ def redact_pii(text):
             kind = "ACCOUNT"
         elif _is_secret(core):
             kind = "SECRET"
+        if kind not in kinds:
+            kind = None
         if kind:
             note(kind)
             words.append(lead + _placeholder(kind) + trail)
@@ -216,7 +327,7 @@ def redact_pii(text):
     out, i = [], 0
     while i < len(words):
         taken = 0
-        for span in (4, 3, 2, 1):
+        for span in (4, 3, 2, 1) if "PHONE" in kinds else ():
             if i + span > len(words):
                 continue
             cores = [_dial_affixes(w) for w in words[i:i + span]]
@@ -236,7 +347,20 @@ def redact_pii(text):
             out.append(words[i])
             i += 1
 
-    return " ".join(out), sorted(kinds)
+    return " ".join(out), sorted(hits)
+
+
+def redaction_summary(redactions):
+    """The one honest destination for the redaction record: a line naming the
+    kinds that were masked and never a value. `None` when nothing was masked, so
+    a caller can log it unconditionally.
+
+    Nothing wires this up yet — nothing in the running binary calls the pipeline
+    at all. The point is that the record now has somewhere to go.
+    """
+    if not redactions:
+        return None
+    return "stage 2 redacted: " + ", ".join(redactions)
 
 
 # ---------------------------------------------------------------------------

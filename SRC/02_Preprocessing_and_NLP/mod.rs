@@ -15,7 +15,11 @@
 //!     five names below must not be renamed without moving that registry too.
 //!   * Redaction runs BEFORE `clean_text` is published, so every later stage —
 //!     RAG embeddings, the LLM prompt, the transcript — sees the masked text and
-//!     only the masked text. There is no un-redacted path out of this module.
+//!     only the masked text. It is BEST EFFORT over the kinds in
+//!     `DEFAULT_REDACTIONS` and NOT a PII boundary: a personal name, a street
+//!     address or a sentence about somebody's health carries straight through.
+//!     The README states the ruling; do not widen this claim without widening
+//!     the code and `nlp_fixtures.json` together.
 //!   * Entity values never come out of a `[REDACTED:*]` placeholder; masking a
 //!     field must not smuggle it back as an entity.
 //!   * Intent matching is WHOLE-TOKEN. Substring matching classified "What is
@@ -52,6 +56,27 @@ const PLACE_WORDS: &[&str] = &["studio", "room", "rack", "booth", "bay", "contro
 
 /// The placeholder prefix. Nothing carrying it may become an entity value.
 const REDACTED_PREFIX: &str = "REDACTED";
+
+/// Every kind `redact_pii` knows how to mask, and the policy it applies when
+/// the caller does not name one. A caller that needs a kind left alone — a
+/// dispatch room that must keep the phone number — calls `redact_pii_with` with
+/// a narrower slice.
+pub const DEFAULT_REDACTIONS: &[&str] = &[
+    "ACCOUNT", "CREDENTIAL", "EMAIL", "IP", "MAC", "PHONE", "POSTAL", "SECRET",
+];
+
+/// A credential a person states in prose has no shape at all: `hunter2` is
+/// seven characters. What is recognizable is the word in front of it.
+const CREDENTIAL_WORDS: &[&str] = &[
+    "password", "passwd", "passphrase", "pwd", "token", "secret", "apikey",
+    "credential", "credentials", "pin", "key",
+];
+const CREDENTIAL_LINKS: &[&str] = &["is", "was", "=", ":"];
+
+/// Canadian postal codes never use these letters; excluding them keeps a three
+/// character device label from being read as half a postal code.
+const POSTAL_EXCLUDED: &[char] = &['D', 'F', 'I', 'O', 'Q', 'U'];
+const POSTAL_EXCLUDED_FIRST: &[char] = &['W', 'Z'];
 
 /// Stage 2's output, and a THREE-FIELD CONTRACT. Stages 3 and 4 construct this
 /// struct literally in their own tests, so a field added here is a compile
@@ -255,28 +280,133 @@ fn looks_like_date(core: &str) -> bool {
         && parts.iter().all(|p| p.chars().all(|c| c.is_ascii_digit()))
 }
 
+fn is_postal_letter(c: char, first: bool) -> bool {
+    let up = c.to_ascii_uppercase();
+    up.is_ascii_uppercase()
+        && !POSTAL_EXCLUDED.contains(&up)
+        && !(first && POSTAL_EXCLUDED_FIRST.contains(&up))
+}
+
+/// `M5H` — the forward sortation area.
+fn is_postal_head(core: &str) -> bool {
+    let c: Vec<char> = core.chars().collect();
+    c.len() == 3 && is_postal_letter(c[0], true) && c[1].is_ascii_digit() && is_postal_letter(c[2], false)
+}
+
+/// `1Y2` — the local delivery unit.
+fn is_postal_tail(core: &str) -> bool {
+    let c: Vec<char> = core.chars().collect();
+    c.len() == 3 && c[0].is_ascii_digit() && is_postal_letter(c[1], false) && c[2].is_ascii_digit()
+}
+
+/// `M5H1Y2` written closed up.
+fn is_postal_code(core: &str) -> bool {
+    core.len() == 6 && is_postal_head(&core[..3]) && is_postal_tail(&core[3..])
+}
+
 fn placeholder(kind: &str) -> String {
     format!("[{}:{}]", REDACTED_PREFIX, kind)
 }
 
-/// Mask everything that must not reach the transcript, the vector store or the
-/// model. Returns the masked text and the sorted set of kinds that were hit.
+/// Mask what a PERSON writes rather than what a machine does: a credential
+/// named in prose, and a postal code split over two words.
 ///
-/// Two passes, and the order is load-bearing: the word pass takes the shapes
-/// that are self-contained (an IPv4 is redacted before its twelve digits could
-/// be read as a phone number), then the dial pass takes number sequences that
-/// span whitespace — `(416) 555-1234` is three words and one phone number.
+/// Runs before the shape passes. `the password is hunter2` carries no shape any
+/// of them can see — seven characters is not a `SECRET` — so the only signal is
+/// the word in front of it. Over-masking is the safe direction here: `the
+/// secret is out` loses "out", and that is the trade this pass makes on purpose.
+fn prose_pass(words: &[String], kinds: &[&str], note: &mut dyn FnMut(&str)) -> Vec<String> {
+    let credentials = kinds.contains(&"CREDENTIAL");
+    let postal = kinds.contains(&"POSTAL");
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0usize;
+    while i < words.len() {
+        let (lead, core, trail) = split_affixes(&words[i]);
+        let anchor = core.trim_end_matches([':', '=']).to_lowercase();
+        let mut target: Option<usize> = None;
+        if credentials && CREDENTIAL_WORDS.contains(&anchor.as_str()) {
+            if core.ends_with(':') || core.ends_with('=') {
+                target = Some(i + 1);
+            } else if i + 1 < words.len()
+                && CREDENTIAL_LINKS.contains(&split_affixes(&words[i + 1]).1.to_lowercase().as_str())
+            {
+                target = Some(i + 2);
+            }
+        }
+        if let Some(t) = target.filter(|t| *t < words.len()) {
+            let (t_lead, t_core, t_trail) = split_affixes(&words[t]);
+            if !t_core.is_empty() {
+                note("CREDENTIAL");
+                out.extend_from_slice(&words[i..t]);
+                out.push(format!("{}{}{}", t_lead, placeholder("CREDENTIAL"), t_trail));
+                i = t + 1;
+                continue;
+            }
+        }
+        if postal {
+            if is_postal_code(core) {
+                note("POSTAL");
+                out.push(format!("{}{}{}", lead, placeholder("POSTAL"), trail));
+                i += 1;
+                continue;
+            }
+            if is_postal_head(core) && i + 1 < words.len() {
+                let (n_lead, n_core, n_trail) = split_affixes(&words[i + 1]);
+                if n_lead.is_empty() && is_postal_tail(n_core) {
+                    note("POSTAL");
+                    out.push(format!("{}{}{}", lead, placeholder("POSTAL"), n_trail));
+                    i += 2;
+                    continue;
+                }
+            }
+        }
+        out.push(words[i].clone());
+        i += 1;
+    }
+    out
+}
+
+/// Mask the kinds in `DEFAULT_REDACTIONS`. Returns the masked text and the
+/// sorted set of kinds that were hit.
 pub fn redact_pii(text: &str) -> (String, Vec<String>) {
-    let mut kinds: Vec<String> = Vec::new();
-    let note = |k: &str, kinds: &mut Vec<String>| {
-        if !kinds.iter().any(|e| e == k) {
-            kinds.push(k.to_string());
+    redact_pii_with(text, DEFAULT_REDACTIONS)
+}
+
+/// Mask only the kinds `kinds` names — the policy hook for a caller that needs
+/// one left alone, a dispatch room that must keep the phone number.
+///
+/// BEST EFFORT, not a boundary: what is masked is the eight kinds in
+/// `DEFAULT_REDACTIONS` and nothing else. A personal name, a street address or
+/// a sentence about somebody's health reaches `clean_text` intact.
+///
+/// Three passes, and the order is load-bearing: the prose pass first, so `the
+/// password is 4111111111111111` is a CREDENTIAL rather than an ACCOUNT; then
+/// the word pass for the shapes that are self-contained (an IPv4 is masked
+/// before its twelve digits could be read as a phone number); then the dial
+/// pass for number sequences that span whitespace — `(416) 555-1234` is three
+/// words and one phone number.
+pub fn redact_pii_with(text: &str, kinds: &[&str]) -> (String, Vec<String>) {
+    let mut hits: Vec<String> = Vec::new();
+    let note = |k: &str, hits: &mut Vec<String>| {
+        if !hits.iter().any(|e| e == k) {
+            hits.push(k.to_string());
         }
     };
 
-    // Pass A — one word, one shape.
+    // Pass A — what a person writes: a credential in prose, a split postal code.
+    let raw: Vec<String> = text.split(' ').map(|w| w.to_string()).collect();
+    let prose = {
+        let mut seen: Vec<String> = Vec::new();
+        let taken = prose_pass(&raw, kinds, &mut |k: &str| note(k, &mut seen));
+        for k in seen {
+            note(&k, &mut hits);
+        }
+        taken
+    };
+
+    // Pass B — one word, one shape.
     let mut words: Vec<String> = Vec::new();
-    for word in text.split(' ') {
+    for word in prose.iter().map(|w| w.as_str()) {
         let (lead, core, trail) = split_affixes(word);
         let kind = if is_email(core) {
             Some("EMAIL")
@@ -291,9 +421,9 @@ pub fn redact_pii(text: &str) -> (String, Vec<String>) {
         } else {
             None
         };
-        match kind {
+        match kind.filter(|k| kinds.contains(k)) {
             Some(k) => {
-                note(k, &mut kinds);
+                note(k, &mut hits);
                 words.push(format!("{}{}{}", lead, placeholder(k), trail));
             }
             None => words.push(word.to_string()),
@@ -304,10 +434,11 @@ pub fn redact_pii(text: &str) -> (String, Vec<String>) {
     // A date or a clock time is never one, whatever its digit count.
     let mut out: Vec<String> = Vec::new();
     let mut i = 0usize;
+    let dial = kinds.contains(&"PHONE");
     while i < words.len() {
         let mut taken = 0usize;
         for span in (1..=4usize).rev() {
-            if i + span > words.len() {
+            if !dial || i + span > words.len() {
                 continue;
             }
             let window = &words[i..i + span];
@@ -323,7 +454,7 @@ pub fn redact_pii(text: &str) -> (String, Vec<String>) {
                 .map(|(_, c, _)| c.chars().filter(|c| c.is_ascii_digit()).count())
                 .sum();
             if (10..=15).contains(&digits) {
-                note("PHONE", &mut kinds);
+                note("PHONE", &mut hits);
                 let lead = cores[0].0;
                 let trail = cores[span - 1].2;
                 out.push(format!("{}{}{}", lead, placeholder("PHONE"), trail));
@@ -339,8 +470,21 @@ pub fn redact_pii(text: &str) -> (String, Vec<String>) {
         }
     }
 
-    kinds.sort();
-    (out.join(" "), kinds)
+    hits.sort();
+    (out.join(" "), hits)
+}
+
+/// The one honest destination for the redaction record: a line naming the kinds
+/// that were masked and never a value. `None` when nothing was masked, so a
+/// caller can log it unconditionally.
+///
+/// Nothing wires this up yet — nothing in the running binary calls the pipeline
+/// at all. The point is that the record now has somewhere to go.
+pub fn redaction_summary(redactions: &[String]) -> Option<String> {
+    if redactions.is_empty() {
+        return None;
+    }
+    Some(format!("stage 2 redacted: {}", redactions.join(", ")))
 }
 
 // ---------------------------------------------------------------------------
@@ -592,6 +736,30 @@ mod tests {
         assert!(got.tokens.is_empty());
         assert!(got.redactions.is_empty());
         assert!(got.processed.entities.is_empty());
+    }
+
+    #[test]
+    fn a_narrowed_policy_leaves_the_kind_it_excludes_alone() {
+        // The dispatch-room case: keep the phone, mask everything else.
+        let keep_phone: Vec<&str> = DEFAULT_REDACTIONS
+            .iter()
+            .copied()
+            .filter(|k| *k != "PHONE")
+            .collect();
+        let (clean, kinds) =
+            redact_pii_with("call 416-555-1234 or mail bob@apk.audio", &keep_phone);
+        assert_eq!(kinds, vec!["EMAIL".to_string()]);
+        assert!(clean.contains("416-555-1234"), "{clean}");
+    }
+
+    #[test]
+    fn the_redaction_record_names_kinds_and_never_values() {
+        let (_, kinds) = redact_pii("the password is hunter2");
+        assert_eq!(
+            redaction_summary(&kinds).as_deref(),
+            Some("stage 2 redacted: CREDENTIAL")
+        );
+        assert_eq!(redaction_summary(&[]), None);
     }
 
     #[test]
