@@ -570,7 +570,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_raw_string_drives_all_six_stages_and_a_response_comes_out() {
+    fn a_raw_prompt_drives_all_six_stages_and_a_response_comes_out() {
         let (content, command_action, is_alert) =
             run_pipeline("operator-1", "studio-a", "what is the weather in the booth", 1_757_000_000_000);
 
@@ -580,7 +580,7 @@ mod tests {
     }
 
     #[test]
-    fn free_text_alarm_language_resolves_to_the_big_alarm_handler_id() {
+    fn free_text_alarm_language_resolves_to_the_big_alarm_command_id() {
         let (_, command_action, is_alert) =
             run_pipeline("operator-1", "studio-a", "there is a fire in the booth", 1_757_000_000_000);
 
