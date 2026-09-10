@@ -356,9 +356,19 @@ pub fn handle_user_input(
 
 /// The same narrow entry point, wrapped, for a caller that wants the metadata
 /// fields present and defaulted rather than absent.
+///
+/// `scope` IS A PARAMETER AND NOT A DEFAULT, and that is PLAN-923.02. It was
+/// hard-wired to `DEFAULT_SCOPE` here, so the one caller that runs the six-stage
+/// pipeline -- `run_pipeline` in `src/main.rs`, reached from the chat engine
+/// with the room in hand -- had no way to say which room had asked, and stage 6
+/// addressed every reply to `Global`. `normalize` reads a room off three payload
+/// spellings for exactly this reason; a second constructor that could not was a
+/// hole in the same contract. Empty falls back to `DEFAULT_SCOPE`, so a caller
+/// with genuinely no room still gets the old behaviour by saying so.
 pub fn handle_api_input(
     user_id: &str,
     session_id: &str,
+    scope: &str,
     raw_text: &str,
     timestamp: u64,
 ) -> StructuredRequest {
@@ -367,7 +377,7 @@ pub fn handle_api_input(
         channel: IngestChannel::Api,
         client_id: None,
         user_name: None,
-        scope: default_scope(),
+        scope: if scope.trim().is_empty() { default_scope() } else { scope.trim().to_string() },
         topic: None,
         audio_pcm_base64: None,
         attachments: Vec::new(),
@@ -502,7 +512,7 @@ mod tests {
 
     #[test]
     fn a_structured_request_serializes_flat_not_nested() {
-        let request = handle_api_input("u", "s", " hi ", 7);
+        let request = handle_api_input("u", "s", "", " hi ", 7);
         let json = serde_json::to_value(&request).unwrap();
 
         assert_eq!(json["user_id"], "u");
@@ -512,7 +522,7 @@ mod tests {
 
     #[test]
     fn the_wrapper_hands_stage_two_the_type_it_imports() {
-        let request = handle_api_input("u", "s", " hi ", 7);
+        let request = handle_api_input("u", "s", "", " hi ", 7);
         // The compiler is the assertion: stage 2 takes exactly this reference.
         let core: &UserRequest = request.as_user_request();
         assert_eq!(core.content, "hi");

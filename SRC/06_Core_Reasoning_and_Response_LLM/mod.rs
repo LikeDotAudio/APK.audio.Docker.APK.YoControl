@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::context_assembly_rag::AugmentedContext;
 use crate::tool_execution_integration::ToolResult;
-use crate::user_interface_input::UserRequest;
+use crate::user_interface_input::{IngestChannel, StructuredRequest};
 
 /// Global Chat room topic. Must match `GLOBAL_CHAT_TOPIC` in `src/main.rs`.
 pub const TOPIC_GLOBAL_CHAT: &str = "APK.audio/Gui/Chat/Message";
@@ -55,6 +55,19 @@ pub struct GenerationContext {
     pub tool_payload: Option<serde_json::Value>,
     /// Set when Stage 5 reported `status != "success"`.
     pub tool_error: Option<String>,
+    /// WHICH ROOM ASKED — PLAN-923.02, and the reason this stage now reads
+    /// `StructuredRequest` rather than the four-field `UserRequest`. Stage 1
+    /// resolves it off `room`, `scope` or the `<room>` tail of the ingest topic
+    /// and defaults it to `Global`; without it on this struct, `dispatch_envelopes`
+    /// had nothing to address with and every reply went to every seat in the
+    /// building regardless of where the question was asked.
+    pub scope: String,
+    /// WHICH DOOR IT CAME THROUGH. Carried for the same reason stage 1 keeps it:
+    /// by this point the topic is gone, and a voice request is owed a different
+    /// answer from a typed one. Nothing here branches on it YET -- see the note
+    /// on `dispatch_envelopes` -- but a stage that cannot see the channel cannot
+    /// be asked to, and re-widening the type later is what this plan was.
+    pub channel: IngestChannel,
     pub timestamp: u64,
 }
 
@@ -100,8 +113,12 @@ pub struct CoreReasoningOutput {
 }
 
 /// Step 1 — Prompt & Context Synthesis.
+///
+/// Reads `StructuredRequest` and not `UserRequest`: the room that asked and the
+/// door it came through live on the wrapper, and `UserRequest`'s own header
+/// rules that it stays four fields. PLAN-923.02.
 pub fn synthesize_context(
-    request_object: &UserRequest,
+    request_object: &StructuredRequest,
     augmented_context: &AugmentedContext,
     tool_result: Option<&ToolResult>,
 ) -> GenerationContext {
@@ -118,15 +135,18 @@ pub fn synthesize_context(
         None => (None, None),
     };
 
+    let core = request_object.as_user_request();
     GenerationContext {
-        user_id: request_object.user_id.clone(),
-        session_id: request_object.session_id.clone(),
-        prompt: request_object.content.clone(),
+        user_id: core.user_id.clone(),
+        session_id: core.session_id.clone(),
+        prompt: core.content.clone(),
         history: augmented_context.history.clone(),
         knowledge_snippets: augmented_context.knowledge_snippets.clone(),
         tool_payload,
         tool_error,
-        timestamp: request_object.timestamp,
+        scope: request_object.scope.clone(),
+        channel: request_object.channel,
+        timestamp: core.timestamp,
     }
 }
 
@@ -206,10 +226,31 @@ fn llm_generate(context: &GenerationContext) -> (String, ResponseFormat) {
 /// payloads are the same object because the shell renders one chat log out of
 /// both; the Voice Synth payload is a different shape because the TTS clients
 /// read `text`/`voice`/`rate`, not `kind`/`from`.
-pub fn dispatch_envelopes(content: &str, is_alert: bool, timestamp: u64) -> Vec<DispatchEnvelope> {
+///
+/// `room` IS ON THE TWO CHAT PAYLOADS AND NOT ON THE SPEECH ONE — PLAN-923.02.
+/// `GenericChatPayload` in `src/main.rs` already declares `room: Option<String>`
+/// and the WebSocket ingress already reads it, so this was a field the system
+/// took in and dropped on the way out: the reply to a question asked in
+/// `studio-a` was broadcast to every connected seat. The TTS clients read
+/// `text`/`voice`/`rate` and have no room concept, so a key there would be a
+/// field nothing can act on.
+///
+/// ALL THREE SURFACES ARE STILL ADDRESSED UNCONDITIONALLY, including for a
+/// `IngestChannel::Voice` request. That is deliberate and it is not settled:
+/// speech is owed to a voice request whether or not anybody has a chat log
+/// open, and the converse — whether a typed question should speak — is a
+/// product decision nobody has taken. `GenerationContext::channel` is what a
+/// future rule would read.
+pub fn dispatch_envelopes(
+    content: &str,
+    is_alert: bool,
+    timestamp: u64,
+    scope: &str,
+) -> Vec<DispatchEnvelope> {
     let chat_payload = serde_json::json!({
         "kind": "said",
         "clientId": "apk-yo-chat-engine",
+        "room": scope,
         "from": {
             "id": "YO",
             "name": "YO",
@@ -251,7 +292,7 @@ pub fn dispatch_envelopes(content: &str, is_alert: bool, timestamp: u64) -> Vec<
 
 /// The stage entry point: synthesis, generation and dispatch in one act.
 pub fn generate_response(
-    request_object: &UserRequest,
+    request_object: &StructuredRequest,
     augmented_context: &AugmentedContext,
     tool_result: Option<&ToolResult>,
 ) -> CoreReasoningOutput {
@@ -259,7 +300,7 @@ pub fn generate_response(
     let generation_prompt = build_llm_prompt(&context);
     let (content, format) = llm_generate(&context);
     let is_alert = context.tool_error.is_some();
-    let dispatch = dispatch_envelopes(&content, is_alert, context.timestamp);
+    let dispatch = dispatch_envelopes(&content, is_alert, context.timestamp, &context.scope);
 
     CoreReasoningOutput {
         content,
@@ -279,10 +320,15 @@ mod tests {
     use super::*;
 
     // Built through stage 1's own constructor, never as a struct literal:
-    // stage 1 was reshaping `UserRequest` on 2026-09-07 while this was written,
-    // and a literal here breaks every time it widens.
-    fn request(text: &str) -> UserRequest {
-        crate::user_interface_input::handle_user_input("u1", "s1", text, 1_700_000_000_000)
+    // stage 1 was reshaping this type on 2026-09-07 when these were written, and
+    // a literal here breaks every time it widens.
+    fn request(text: &str) -> StructuredRequest {
+        in_room("", text)
+    }
+
+    /// The same, asked in a named room.
+    fn in_room(scope: &str, text: &str) -> StructuredRequest {
+        crate::user_interface_input::handle_api_input("u1", "s1", scope, text, 1_700_000_000_000)
     }
 
     fn context(history: Vec<&str>, snippets: Vec<&str>) -> AugmentedContext {
@@ -379,4 +425,41 @@ mod tests {
         );
     }
 
+    /// PLAN-923.02. The room the question was asked in reaches both chat
+    /// surfaces and neither reaches the TTS payload, which has no room concept.
+    #[test]
+    fn a_reply_is_addressed_to_the_room_that_asked_and_speech_is_not() {
+        let out = generate_response(&in_room("studio-a", "mute channel 4"), &context(vec![], vec![]), None);
+
+        let chat = out
+            .dispatch
+            .iter()
+            .find(|e| e.channel == DispatchChannel::GlobalChat)
+            .expect("global chat envelope");
+        assert_eq!(chat.payload["room"], serde_json::json!("studio-a"));
+
+        let ws = out
+            .dispatch
+            .iter()
+            .find(|e| e.channel == DispatchChannel::WebSocket)
+            .expect("websocket envelope");
+        assert_eq!(ws.payload["room"], serde_json::json!("studio-a"));
+
+        let speech = out
+            .dispatch
+            .iter()
+            .find(|e| e.channel == DispatchChannel::VoiceSynth)
+            .expect("voice synth envelope");
+        assert!(speech.payload.get("room").is_none(), "TTS clients have no room concept");
+    }
+
+    /// A request that names no room still says `Global` rather than nothing:
+    /// stage 1 defaults it, and an absent key would read to the shell as a
+    /// message belonging to no room at all.
+    #[test]
+    fn a_roomless_request_is_still_addressed_to_global() {
+        let out = generate_response(&request("yo"), &context(vec![], vec![]), None);
+        assert_eq!(out.dispatch[0].payload["room"], serde_json::json!("Global"));
+        assert_eq!(out.dispatch[1].payload["room"], serde_json::json!("Global"));
+    }
 }

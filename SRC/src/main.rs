@@ -537,8 +537,15 @@ fn current_time_ms() -> u64 {
 /// today it never does, which `execute_tool` reports as an honest `unknown tool` error
 /// rather than silently succeeding (`PLAN-1059.01`). `CMD_CEPO_RACK` and `CMD_DB_QUERY` can
 /// now resolve the same way and this file dispatches neither (`PLAN-1060.01`).
-fn run_pipeline(user_id: &str, session_id: &str, text: &str, now_ms: u64) -> (String, Option<String>, bool) {
-    let structured = user_interface_input::handle_api_input(user_id, session_id, text, now_ms);
+fn run_pipeline(user_id: &str, room: &str, text: &str, now_ms: u64) -> (String, Option<String>, bool) {
+    // THE ROOM IS BOTH THE SESSION AND THE SCOPE HERE, and it is passed twice on
+    // purpose rather than conflated into one argument (`PLAN-923.02`). The chat
+    // engine's session IS its room -- `chat_engine.rs` calls this with
+    // `room_name` -- so the two strings are equal at the only live call site;
+    // they are separate parameters of stage 1 because a session that is not a
+    // room is the ordinary case everywhere else, and stage 6 addresses its reply
+    // off `scope` and not off `session_id`.
+    let structured = user_interface_input::handle_api_input(user_id, room, room, text, now_ms);
     let request = structured.as_user_request();
 
     let processed_intent = preprocessing_nlp::process_nlp(request);
@@ -559,7 +566,7 @@ fn run_pipeline(user_id: &str, session_id: &str, text: &str, now_ms: u64) -> (St
     }
 
     let output =
-        core_reasoning_response_llm::generate_response(request, &augmented_context, tool_result.as_ref());
+        core_reasoning_response_llm::generate_response(&structured, &augmented_context, tool_result.as_ref());
     let is_alert = command_action.as_deref() == Some("CMD_BIG_ALARM");
 
     (output.content, command_action, is_alert)
