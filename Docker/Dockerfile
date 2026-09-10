@@ -1,7 +1,14 @@
 # APK:DOCKERS/APK:Yo — Rust backend service for the APK.audio bus
 
 # ---------- Build Stage ----------
-FROM rust:1.85-bookworm AS builder
+# 1.94, which is what every other Rust stack in this repository pins and what
+# the committed `Cargo.lock` was resolved by. It was 1.85, and that only became
+# visible once the lock was copied in and `--locked` forbade re-resolving around
+# it: the build then stopped with `icu_properties_data@2.3.0 requires rustc
+# 1.88`. A base image older than the lock does not fail loudly without
+# `--locked` — it silently builds a different dependency set from the one the
+# repository tests. PLAN-952.01.
+FROM rust:1.94-bookworm AS builder
 
 WORKDIR /usr/src/apk-yo
 
