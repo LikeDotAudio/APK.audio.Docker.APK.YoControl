@@ -38,3 +38,29 @@ docker compose up -d --build
 ```bash
 cargo run
 ```
+
+## The two halves of every stage
+
+Each `NN_*/` folder ships a `mod.rs` and a `handler.py` for the same stage.
+
+**`mod.rs` is canonical.** It is the half the container runs, so where the two
+disagree the Python half is what is wrong, and the fix is to move `handler.py` to
+`mod.rs` rather than to pick whichever reads better. `handler.py` is the readable
+statement of the same contract and the place to go to understand a stage; it is
+not a second opinion about it.
+
+That ruling was held by prose in each stage's README until PLAN-933.01 — and a
+sentence cannot fail. A tool added to one half and not the other produces an
+orchestrator that plans a tool the executor refuses; the refusal is correct, so
+nothing looks broken until a user's intent quietly stops doing anything.
+
+```bash
+python3 "APK:DOCKERS/APK:Yo/SRC/stage_parity.py"
+```
+
+compares every constant both halves declare by name, across all six stages, and
+exits 1 on a disagreement. It holds no per-stage table: a stage that grows a
+shared constant is covered the day it is spelled the same on both sides, and a
+stage that declares none is reported rather than failed. Only the intersection is
+compared, deliberately — each half legitimately has private helpers the other does
+not need, and a checker that demanded symmetry is one nobody could keep green.

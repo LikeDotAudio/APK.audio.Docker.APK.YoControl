@@ -40,4 +40,6 @@ addressing a rack unit nobody named.
 ## Files
 - `mod.rs` — the running implementation, with its unit tests
 - `handler.py` — the readable mirror of the same contract; the two agree on `TOOLS`,
-  on `BUS_PREFIX` and on what counts as an error
+  on `BUS_PREFIX` and on what counts as an error. That agreement used to be held by
+  this sentence alone, which is a thing that cannot fail; `../stage_parity.py` now
+  compares the two and exits non-zero when they diverge (PLAN-933.01).
