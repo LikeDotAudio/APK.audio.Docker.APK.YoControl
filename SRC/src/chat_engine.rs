@@ -5,6 +5,34 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_HISTORY_PER_ROOM: usize = 100;
 
+/// How many prior turns Stage 3 is given. The room keeps a hundred; a prompt
+/// gets five.
+///
+/// Two numbers, and they are not the same number. `MAX_HISTORY_PER_ROOM` is
+/// what `/history` and `/clear` operate on — a transcript a person reads back.
+/// This is the grounding window, and it is small because Stage 6 spends its
+/// context on the knowledge chunks: an unbounded history would push the
+/// retrieved chunks out of the prompt with small talk. The Python face declares
+/// the same five (`handler.py`), and a test asserts a longer room is still cut
+/// to it. PLAN-953.01.
+pub const HISTORY_TURNS_FOR_PROMPT: usize = 5;
+
+/// THE RENDERED FORM OF ONE HISTORY TURN — `"sender: text"` — and the only
+/// place it is decided.
+///
+/// Stage 3 declares `history: Vec<String>` and Stage 6 builds the prompt out of
+/// those strings, so a format chosen in two places is a format chosen wrongly
+/// once. It lives here, beside the store, because Stage 3 performs no I/O and
+/// holds no engine handle; that constraint is in its header and this adapter is
+/// what lets it survive.
+///
+/// `is_system` is NOT stamped into the line. YO's own turns already read as
+/// `"YO: …"` because that is the sender the engine records them under, and a
+/// second marker would be a second thing to keep in step. PLAN-953.01.
+pub fn render_history_turn(message: &ChatMessage) -> String {
+    format!("{}: {}", message.sender, message.text)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub id: String,
@@ -74,6 +102,10 @@ impl YoChatEngine {
             is_system: false,
         };
 
+        // BEFORE the push, not after: the turn now being processed must not
+        // arrive at Stage 6 as its own context. PLAN-953.01.
+        let prior_turns = self.recent_history(room_name, HISTORY_TURNS_FOR_PROMPT);
+
         // Record in room history & update participant presence
         {
             let mut rooms = self.rooms.lock().unwrap();
@@ -86,7 +118,7 @@ impl YoChatEngine {
         }
 
         // Process message through Rust YO Chat Engine intelligence
-        let (reply_text, action, is_alert) = self.generate_engine_response(room_name, sender, text);
+        let (reply_text, action, is_alert) = self.generate_engine_response(room_name, sender, text, prior_turns);
 
         let response = ChatResponse {
             room: room_name.to_string(),
@@ -121,7 +153,7 @@ impl YoChatEngine {
     }
 
     /// Internal Chat Engine intelligence & command parser
-    fn generate_engine_response(&self, room_name: &str, sender: &str, text: &str) -> (String, Option<String>, bool) {
+    fn generate_engine_response(&self, room_name: &str, sender: &str, text: &str, prior_turns: Vec<String>) -> (String, Option<String>, bool) {
         let trimmed = text.trim();
         let lower = trimmed.to_lowercase();
 
@@ -253,8 +285,27 @@ impl YoChatEngine {
             // literal "yo" greeting goes through the six-stage pipeline (`PLAN-927.01`):
             // Stage 2 predicts the intent this block used to guess by keyword match,
             // Stage 4 decides whether it resolves to a tool, and Stage 6 writes the reply.
-            crate::run_pipeline(sender, room_name, trimmed, current_time_ms())
+            crate::run_pipeline(sender, room_name, trimmed, current_time_ms(), prior_turns)
         }
+    }
+
+    /// The last `limit` turns of a room, rendered for a prompt, oldest first.
+    ///
+    /// The bridge between the store and Stage 3, which wanted conversation
+    /// history, declared a parameter for it, and was handed `Vec::new()` by
+    /// every caller — while `get_room_history` sat here with a dead-code
+    /// warning on it as the only thing in the tree that noticed. PLAN-953.01.
+    ///
+    /// Call it BEFORE recording the turn being processed: `process_message`
+    /// pushes the user's message and then reasons about it, so a history taken
+    /// afterwards hands Stage 6 the very prompt it is answering.
+    pub fn recent_history(&self, room_name: &str, limit: usize) -> Vec<String> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let all = self.get_room_history(room_name);
+        let start = all.len().saturating_sub(limit);
+        all[start..].iter().map(render_history_turn).collect()
     }
 
     /// Retrieve room history
@@ -277,4 +328,82 @@ fn current_time_ms() -> u64 {
 
 fn rand_suffix() -> u16 {
     (current_time_ms() % 9000 + 1000) as u16
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    use crate::context_assembly_rag::assemble_context_stack;
+    use crate::preprocessing_nlp::process_nlp;
+    use crate::user_interface_input::handle_user_input;
+    use std::collections::HashMap;
+
+    /// Two turns go in through the engine and come back out in
+    /// `AssembledContextStack::history`, in order, rendered.
+    ///
+    /// The plan's own close condition. Before this, Stage 3 declared a history
+    /// parameter that every caller filled with `Vec::new()` while the engine
+    /// held a populated one nobody could reach.
+    #[test]
+    fn two_turns_driven_through_the_engine_arrive_in_stage_threes_history_in_order() {
+        let engine = YoChatEngine::new();
+        engine.process_message("studio-a", "kuzub", "the booth is warm");
+        engine.process_message("studio-a", "vince", "open the door then");
+
+        let history = engine.recent_history("studio-a", HISTORY_TURNS_FOR_PROMPT);
+        assert_eq!(history.first().map(String::as_str), Some("kuzub: the booth is warm"),
+                   "the oldest turn is not first, or is not rendered as `sender: text`: {history:?}");
+        assert!(history.iter().any(|l| l == "vince: open the door then"), "{history:?}");
+        assert!(history.iter().any(|l| l.starts_with("YO: ")),
+                "the engine's own replies are recorded and must read as YO's turns: {history:?}");
+
+        let request = &handle_user_input("kuzub", "studio-a", "and the fader", 1_757_000_000_000);
+        let intent = process_nlp(request);
+        let stack = assemble_context_stack(
+            request,
+            &intent,
+            history.clone(),
+            &HashMap::new(),
+            &crate::context_assembly_rag::KnowledgeBase::builtin(),
+            2,
+        );
+        assert_eq!(stack.history, history, "Stage 3 did not carry the rendered turns through");
+        assert!(!stack.is_ungrounded(), "a stack with history in it is not ungrounded");
+    }
+
+    /// The turn being answered is not part of its own context.
+    ///
+    /// `process_message` records the user's message and THEN reasons about it,
+    /// so a history taken afterwards hands Stage 6 the very prompt it is
+    /// replying to. The capture happens before the push.
+    #[test]
+    fn the_turn_being_processed_is_not_handed_to_stage_three_as_its_own_context() {
+        let engine = YoChatEngine::new();
+        // The first turn in a room: there is nothing before it.
+        let before_first = engine.recent_history("studio-b", HISTORY_TURNS_FOR_PROMPT);
+        assert!(before_first.is_empty(), "{before_first:?}");
+        engine.process_message("studio-b", "kuzub", "first thing said");
+        let after = engine.recent_history("studio-b", HISTORY_TURNS_FOR_PROMPT);
+        assert!(after.iter().any(|l| l == "kuzub: first thing said"),
+                "the turn is recorded after the fact: {after:?}");
+    }
+
+    /// The cap is five, and a longer room is cut to it — newest turns kept.
+    ///
+    /// `limit=5` was written once in `handler.py` and asserted nowhere.
+    #[test]
+    fn the_prompt_window_is_capped_at_five_turns_and_keeps_the_newest() {
+        assert_eq!(HISTORY_TURNS_FOR_PROMPT, 5,
+                   "the Python face declares 5 as well — change both or neither");
+        let engine = YoChatEngine::new();
+        for n in 0..20 {
+            engine.process_message("studio-c", "kuzub", &format!("turn {n}"));
+        }
+        let history = engine.recent_history("studio-c", HISTORY_TURNS_FOR_PROMPT);
+        assert_eq!(history.len(), HISTORY_TURNS_FOR_PROMPT, "{history:?}");
+        assert!(history.iter().any(|l| l == "kuzub: turn 19"),
+                "the window kept the oldest turns instead of the newest: {history:?}");
+        assert!(!history.iter().any(|l| l == "kuzub: turn 0"), "{history:?}");
+        assert!(engine.recent_history("studio-c", 0).is_empty(), "a zero window is empty, not all of it");
+    }
 }

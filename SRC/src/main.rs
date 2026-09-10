@@ -528,16 +528,17 @@ fn current_time_ms() -> u64 {
 /// The six-stage pipeline's one call site (`PLAN-927.01`). `chat_engine.rs`'s literal
 /// matcher stays authoritative for slash commands, the alert-keyword shortcut and the
 /// exact-match "yo" greeting — this runs only for the free text none of those claims,
-/// which is what Stages 2, 4 and 6 exist to read. Stage 3's `history` is empty here:
-/// wiring `YoChatEngine::get_room_history` into it belongs to `PLAN-953.01`, not this
-/// call site. Stage 4's `ToolRegistry::default_registry()` hands back the crate's own
+/// which is what Stages 2, 4 and 6 exist to read. Stage 3's `history` arrives as an
+/// argument, rendered by `chat_engine::render_history_turn` and taken before the turn
+/// being answered was recorded (`PLAN-953.01`); this file still performs no lookup of
+/// its own, because it holds no engine. Stage 4's `ToolRegistry::default_registry()` hands back the crate's own
 /// `CMD_*` handler ids (see that module's header), not Stage 5's `TOOLS` names, so a
 /// resolved tool step is threaded into `command_action` for the dispatch this file
 /// already runs on `CMD_BIG_ALARM` regardless of whether Stage 5 recognises the id —
 /// today it never does, which `execute_tool` reports as an honest `unknown tool` error
 /// rather than silently succeeding (`PLAN-1059.01`). `CMD_CEPO_RACK` and `CMD_DB_QUERY` can
 /// now resolve the same way and this file dispatches neither (`PLAN-1060.01`).
-fn run_pipeline(user_id: &str, room: &str, text: &str, now_ms: u64) -> (String, Option<String>, bool) {
+fn run_pipeline(user_id: &str, room: &str, text: &str, now_ms: u64, history: Vec<String>) -> (String, Option<String>, bool) {
     // THE ROOM IS BOTH THE SESSION AND THE SCOPE HERE, and it is passed twice on
     // purpose rather than conflated into one argument (`PLAN-923.02`). The chat
     // engine's session IS its room -- `chat_engine.rs` calls this with
@@ -550,7 +551,7 @@ fn run_pipeline(user_id: &str, room: &str, text: &str, now_ms: u64) -> (String, 
 
     let processed_intent = preprocessing_nlp::process_nlp(request);
     let augmented_context =
-        context_assembly_rag::assemble_context(request, &processed_intent, Vec::new(), Vec::new());
+        context_assembly_rag::assemble_context(request, &processed_intent, history, Vec::new());
 
     let registry = orchestration_decision_engine::ToolRegistry::default_registry();
     let plan =
@@ -579,7 +580,7 @@ mod tests {
     #[test]
     fn a_raw_prompt_drives_all_six_stages_and_a_response_comes_out() {
         let (content, command_action, is_alert) =
-            run_pipeline("operator-1", "studio-a", "what is the weather in the booth", 1_757_000_000_000);
+            run_pipeline("operator-1", "studio-a", "what is the weather in the booth", 1_757_000_000_000, Vec::new());
 
         assert_eq!(content, "Yo! Responding to prompt: \"what is the weather in the booth\"");
         assert_eq!(command_action, None);
@@ -589,9 +590,16 @@ mod tests {
     #[test]
     fn free_text_alarm_language_resolves_to_the_big_alarm_command_id() {
         let (_, command_action, is_alert) =
-            run_pipeline("operator-1", "studio-a", "there is a fire in the booth", 1_757_000_000_000);
+            run_pipeline("operator-1", "studio-a", "there is a fire in the booth", 1_757_000_000_000, Vec::new());
 
         assert_eq!(command_action, Some("CMD_BIG_ALARM".to_string()));
         assert!(is_alert);
+    }
+
+    #[test]
+    fn a_command_action_step_never_narrates_a_plumbing_failure() {
+        let (content, _, _) =
+            run_pipeline("operator-1", "studio-a", "there is a fire in the booth", 1_757_000_000_000, Vec::new());
+        assert!(!content.contains("unknown tool"), "{content}");
     }
 }

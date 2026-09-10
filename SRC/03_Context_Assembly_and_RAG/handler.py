@@ -8,7 +8,11 @@ Constraints this module must hold:
   * ``assemble_context`` keeps returning the two keys ``history`` and ``knowledge_snippets``.
     That is the shape Stages 4 and 6 read on both sides; the rich stack is a separate call.
   * No I/O. This module opens no MQTT connection and reads no file — the roster arrives as a
-    snapshot of the seat map the agent already maintains.
+    snapshot of the seat map the agent already maintains, and so does the history.
+  * One history turn is ``"sender: text"``, oldest first, capped at HISTORY_TURNS_FOR_PROMPT.
+    The Rust face declares the same form and the same five (``chat_engine::render_history_turn``
+    and ``HISTORY_TURNS_FOR_PROMPT``) and its tests assert both. Change one, change both.
+    PLAN-953.01.
   * Retrieval is lexical and deterministic, ties broken on chunk id, so the same question
     returns the same order. A chunk that matches nothing is dropped, never padded to top_k:
     an unrelated chunk in the prompt is how a grounded answer becomes a confident wrong one.
@@ -183,13 +187,29 @@ def collect_roster_context(roster_snapshot):
     ]
 
 
-def fetch_recent_history(user_id, limit=5):
-    """The last ``limit`` turns for this user.
+# How many prior turns a prompt is grounded on. The same five the Rust face declares as
+# `chat_engine::HISTORY_TURNS_FOR_PROMPT`, and asserted below rather than only written down.
+HISTORY_TURNS_FOR_PROMPT = 5
 
-    No transcript store is wired to this stage yet, so it is empty rather than invented —
-    see PLAN-920.01. A caller that HAS history passes it to assemble_context_stack directly.
+
+def render_history_turn(sender, text):
+    """One turn as Stage 6 will read it: ``"sender: text"``.
+
+    The Python face has no transcript store, and there used to be a ``fetch_recent_history``
+    here that always returned ``[]`` — which reads as "there was no history" when what it meant
+    was "there is no store", and those are different faults. It is gone: history is now an
+    explicit argument to ``assemble_context``, so a caller with none says so by passing none.
+    What a turn LOOKS like is still declared here, because both faces must render it the same.
+    PLAN-953.01.
     """
-    return []
+    return f"{sender}: {text}"
+
+
+def recent_turns(turns, limit=HISTORY_TURNS_FOR_PROMPT):
+    """The last ``limit`` rendered turns, oldest first. Mirrors ``YoChatEngine::recent_history``."""
+    if limit <= 0:
+        return []
+    return list(turns)[-limit:]
 
 
 # --- Assembly ------------------------------------------------------------------------------
@@ -244,16 +264,21 @@ def is_ungrounded(stack):
     return not (stack.get("history") or stack.get("roster") or stack.get("retrieved"))
 
 
-def assemble_context(request_object, processed_intent, roster_snapshot=None):
+def assemble_context(request_object, processed_intent, history, roster_snapshot=None):
     """The legacy two-key entry point, now backed by real retrieval.
 
-    Input: ProcessedIntent, user id, historical state.
+    Input: ProcessedIntent, user id, and the rendered history the caller holds.
     Output: AugmentedContext dict — chat history and retrieved documents.
+
+    ``history`` is REQUIRED and positional on purpose. It used to be filled in here by a
+    ``fetch_recent_history`` that returned ``[]`` under every input, so an ungrounded answer
+    looked like a quiet conversation rather than a missing store. A caller with no transcript
+    passes ``[]`` and is saying so. PLAN-953.01.
     """
     stack = assemble_context_stack(
         request_object,
         processed_intent,
-        history=fetch_recent_history(request_object.get("user_id"), limit=5),
+        history=recent_turns(history),
         roster_snapshot=roster_snapshot,
         top_k=3,
     )
@@ -321,7 +346,19 @@ if __name__ == "__main__":
     hits = retrieve_chunks(query_terms(intent("general_query", "studio patch")), 3, LOCAL)
     assert len(hits) == 1 and hits[0]["chunk"]["id"] == "site-local"
 
-    LEGACY = assemble_context(REQUEST, intent("audio_control", "mute the fader"), ROSTER)
+    LEGACY = assemble_context(REQUEST, intent("audio_control", "mute the fader"), [], ROSTER)
     assert sorted(LEGACY) == ["history", "knowledge_snippets"], sorted(LEGACY)
+    assert LEGACY["history"] == [], LEGACY["history"]
 
-    print("03_Context_Assembly_and_RAG/handler.py: 10 self-checks passed")
+    # The rendered form and the cap, asserted rather than only written down. Both must match
+    # `chat_engine::render_history_turn` and `HISTORY_TURNS_FOR_PROMPT` on the Rust side.
+    assert render_history_turn("kuzub", "yo") == "kuzub: yo"
+    assert HISTORY_TURNS_FOR_PROMPT == 5
+    TURNS = [render_history_turn("kuzub", f"turn {n}") for n in range(20)]
+    WINDOW = recent_turns(TURNS)
+    assert len(WINDOW) == 5 and WINDOW[-1] == "kuzub: turn 19" and WINDOW[0] == "kuzub: turn 15", WINDOW
+    assert recent_turns(TURNS, 0) == []
+    GROUNDED = assemble_context(REQUEST, intent("audio_control", "mute the fader"), TURNS, ROSTER)
+    assert GROUNDED["history"] == WINDOW, GROUNDED["history"]
+
+    print("03_Context_Assembly_and_RAG/handler.py: 12 self-checks passed")

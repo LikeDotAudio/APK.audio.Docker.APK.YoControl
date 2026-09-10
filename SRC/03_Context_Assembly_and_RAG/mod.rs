@@ -11,7 +11,16 @@
 //!   over there. The rich shape is `AssembledContextStack`; `flatten()` narrows it back down.
 //! - **This stage performs no I/O.** It opens no MQTT connection and reads no file. `src/main.rs`
 //!   owns the client and the seat map it fills from `APK.audio/Gui/Chat/Presence/+`; the roster
-//!   arrives here as a borrowed snapshot of that map.
+//!   arrives here as a borrowed snapshot of that map. History arrives the same way, already
+//!   rendered — see below.
+//! - **One history turn is `"sender: text"`, oldest first, and this stage does not render it.**
+//!   `history: Vec<String>` is a contract with Stage 6, which builds the prompt from these
+//!   strings, so the form is declared once and adapted once: `chat_engine::render_history_turn`
+//!   turns a `ChatMessage` into the line, and `YoChatEngine::recent_history` hands over the last
+//!   `HISTORY_TURNS_FOR_PROMPT` of them. It is capped at five, not at the hundred a room keeps,
+//!   because an unbounded history pushes the retrieved chunks out of the prompt. YO's own turns
+//!   need no role marker — the engine records them under the sender `YO`, so they read as
+//!   `"YO: …"` already. PLAN-953.01.
 //! - **Upstream objects are built through their own stages**, never as struct literals —
 //!   Stage 1's `handle_user_input` and Stage 2's `process_nlp`. Both structs grew fields
 //!   while this stage was being written; a literal here fails on somebody else's addition.
