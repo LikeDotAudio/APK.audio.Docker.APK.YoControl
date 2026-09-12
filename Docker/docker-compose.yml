@@ -1,5 +1,4 @@
-# NO `version:` KEY. Compose v2 ignores it and warns that it is obsolete on
-# every `up`; the schema is decided by the compose binary now. PLAN-952.01.
+# NO `version:` KEY: compose v2 ignores it and warns it is obsolete on every up.
 services:
   apk-yo:
     build:
