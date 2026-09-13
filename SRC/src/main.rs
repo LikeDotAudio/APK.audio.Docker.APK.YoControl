@@ -1,5 +1,6 @@
 mod chat_engine;
 mod voice_hub;
+mod web_ui;
 
 #[path = "../000_inputs/mod.rs"]
 pub mod inputs_000;
@@ -38,6 +39,7 @@ use std::collections::HashMap;
 use std::env;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 use tokio::time::sleep;
@@ -45,6 +47,7 @@ use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tracing::{error, info};
 use voice_hub::VoiceSynthPluginHub;
+
 
 const GLOBAL_CHAT_TOPIC: &str = "APK.audio/Gui/Chat/Message";
 const GLOBAL_CHAT_PRESENCE_PREFIX: &str = "APK.audio/Gui/Chat/Presence/";
@@ -217,14 +220,30 @@ async fn main() -> Result<()> {
         };
         info!("YO Chat Engine WebSocket server running on ws://{}", addr);
 
-        while let Ok((stream, peer_addr)) = listener.accept().await {
-            info!("New WS client connection from {}", peer_addr);
+        while let Ok((mut stream, peer_addr)) = listener.accept().await {
+            info!("New connection from {}", peer_addr);
             let ws_tx_conn = ws_tx_clone.clone();
             let mut ws_rx_conn = ws_tx_clone.subscribe();
             let mqtt_c = mqtt_client_ws.clone();
             let engine = engine_ws.clone();
 
             tokio::spawn(async move {
+                let mut buf = [0u8; 512];
+                if let Ok(n) = stream.peek(&mut buf).await {
+                    let req_str = String::from_utf8_lossy(&buf[..n]);
+                    if req_str.starts_with("GET ") && !req_str.to_lowercase().contains("upgrade: websocket") {
+                        let html = web_ui::get_debug_ui_html(ws_port);
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            html.len(),
+                            html
+                        );
+                        let _ = stream.write_all(response.as_bytes()).await;
+                        let _ = stream.flush().await;
+                        return;
+                    }
+                }
+
                 let ws_stream = match accept_async(stream).await {
                     Ok(s) => s,
                     Err(e) => {
@@ -232,6 +251,7 @@ async fn main() -> Result<()> {
                         return;
                     }
                 };
+
 
                 let (mut write, mut read) = ws_stream.split();
 
