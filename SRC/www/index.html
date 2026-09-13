@@ -53,8 +53,9 @@
                 <label class="section-label">Quick Command Triggers:</label>
                 <div class="btn-group">
                     <button class="btn-danger" onclick="triggerAlarm()">🚨 Big Alarm SOS</button>
-                    <button class="btn-warning" onclick="triggerVoiceCapture()">🎙️ Voice Capture (STT)</button>
+                    <button class="btn-warning" id="btn-mic" onclick="triggerVoiceCapture()">🎙️ Voice Capture (STT)</button>
                     <button class="btn-secondary" onclick="triggerEcho()">📻 Bus Echo</button>
+
                     <button class="btn-secondary" onclick="quickCommand('open meter 1')">📊 Open Meter 1</button>
                     <button class="btn-secondary" onclick="quickCommand('open scope 2')">📈 Open Scope 2</button>
                 </div>
@@ -71,10 +72,6 @@
                 <label for="voice-select">Speech Synthesizer Voice</label>
                 <select id="voice-select"></select>
             </div>
-            <p class="description-text">
-                Spoken text responses produced by <code>100_outputs</code> automatically read aloud via Text-to-Speech (TTS):
-            </p>
-            <audio id="tts-player" controls></audio>
 
             <div class="form-group" style="margin-top:15px;">
                 <label for="tts-text-input">Manual TTS Synthesis Test</label>
@@ -84,6 +81,7 @@
                 </div>
             </div>
         </div>
+
 
     </div>
 

@@ -86,14 +86,90 @@ function triggerEcho() {
 }
 
 function triggerVoiceCapture() {
-    const payload = {
-        room: "Global",
-        sender: "VoiceMic",
-        audio_pcm_base64: "AAECAwQFBgcICQ=="
-    };
-    ws.send(JSON.stringify(payload));
-    addLog('out', `[SENT -> VoiceCapture] Raw PCM Buffer Dispatched`);
+    const btn = document.getElementById('btn-mic');
+    
+    if ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window) {
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        const recognition = new SpeechRecognition();
+        recognition.continuous = false;
+        recognition.interimResults = false;
+        recognition.lang = 'en-US';
+
+        recognition.onstart = () => {
+            addLog('sys', '🎙️ System Microphone Activated. Speak your command now!');
+            if (btn) btn.innerText = '🔴 Listening...';
+        };
+
+        recognition.onresult = (event) => {
+            const transcript = event.results[0][0].transcript;
+            addLog('sys', `🎙️ Live Microphone STT Captured: "${transcript}"`);
+            document.getElementById('input-text').value = transcript;
+            sendTurn();
+        };
+
+        recognition.onerror = (event) => {
+            addLog('alarm', `Microphone recognition error: ${event.error}`);
+            if (btn) btn.innerText = '🎙️ Voice Capture (STT)';
+            fallbackMediaRecorderMic();
+        };
+
+        recognition.onend = () => {
+            if (btn) btn.innerText = '🎙️ Voice Capture (STT)';
+        };
+
+        try {
+            recognition.start();
+        } catch (e) {
+            fallbackMediaRecorderMic();
+        }
+    } else {
+        fallbackMediaRecorderMic();
+    }
 }
+
+function fallbackMediaRecorderMic() {
+    const btn = document.getElementById('btn-mic');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        addLog('alarm', 'Microphone access is not supported by this browser.');
+        return;
+    }
+
+    navigator.mediaDevices.getUserMedia({ audio: true })
+        .then(stream => {
+            addLog('sys', '🎙️ System Microphone Access Granted. Recording audio buffer...');
+            if (btn) btn.innerText = '🔴 Recording Audio...';
+            
+            const mediaRecorder = new MediaRecorder(stream);
+            const chunks = [];
+            
+            mediaRecorder.ondataavailable = e => chunks.push(e.data);
+            mediaRecorder.onstop = () => {
+                const blob = new Blob(chunks, { type: 'audio/wav' });
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                    const base64 = reader.result.split(',')[1];
+                    const payload = {
+                        room: document.getElementById('input-room').value || "Global",
+                        sender: document.getElementById('input-sender').value || "VoiceMic",
+                        audio_pcm_base64: base64
+                    };
+                    ws.send(JSON.stringify(payload));
+                    addLog('out', `[SENT -> VoiceCapture] Live System Microphone Audio Buffer Dispatched`);
+                    if (btn) btn.innerText = '🎙️ Voice Capture (STT)';
+                };
+                reader.readAsDataURL(blob);
+                stream.getTracks().forEach(track => track.stop());
+            };
+
+            mediaRecorder.start();
+            setTimeout(() => mediaRecorder.stop(), 3000);
+        })
+        .catch(err => {
+            addLog('alarm', `System Microphone Access Refused: ${err.message}`);
+            if (btn) btn.innerText = '🎙️ Voice Capture (STT)';
+        });
+}
+
 
 function synthesizeTestSpeech() {
     const txt = document.getElementById('tts-text-input').value.trim();
@@ -170,13 +246,8 @@ function playSynthesizedAudio(base64Pcm, text) {
     if (text) {
         speakWebSpeech(text);
     }
-    if (base64Pcm && base64Pcm.length > 10) {
-        const player = document.getElementById('tts-player');
-        if (player) {
-            player.src = 'data:audio/wav;base64,' + base64Pcm;
-        }
-    }
 }
+
 
 
 
