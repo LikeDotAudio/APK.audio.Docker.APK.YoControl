@@ -184,6 +184,25 @@ audio {
     outline: none;
 }
 
+.mic-perm-banner {
+    background: var(--code-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 6px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.mic-perm-help {
+    font-size: 0.8rem;
+    color: var(--warning);
+}
+
+.mic-perm-help.error {
+    color: #fca5a5;
+}
+
 .log-container {
     background: var(--code-bg);
     border: 1px solid var(--card-border);

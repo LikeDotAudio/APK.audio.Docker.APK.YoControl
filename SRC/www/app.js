@@ -85,9 +85,94 @@ function triggerEcho() {
     sendTurn();
 }
 
+let micPermState = 'unknown';
+
+function checkMicPermissions() {
+    if (navigator.permissions && navigator.permissions.query) {
+        navigator.permissions.query({ name: 'microphone' }).then(result => {
+            micPermState = result.state;
+            updateMicBadge(result.state);
+            result.onchange = () => {
+                micPermState = result.state;
+                updateMicBadge(result.state);
+            };
+        }).catch(() => {
+            updateMicBadge('unknown');
+        });
+    } else {
+        updateMicBadge('unknown');
+    }
+}
+
+function updateMicBadge(state, customError) {
+    const banner = document.getElementById('mic-perm-banner');
+    const badge = document.getElementById('mic-perm-badge');
+    const help = document.getElementById('mic-perm-help');
+    if (!badge || !banner || !help) return;
+
+    banner.style.display = 'flex';
+
+    if (state === 'granted') {
+        badge.className = 'badge online';
+        badge.innerText = '🟢 Mic Status: Granted';
+        help.className = 'mic-perm-help';
+        help.innerText = 'System microphone permission is active and ready.';
+    } else if (state === 'denied') {
+        badge.className = 'badge disconnected';
+        badge.innerText = '🔴 Mic Status: Denied / Blocked';
+        help.className = 'mic-perm-help error';
+        help.innerHTML = `⚠️ <b>Microphone Access Blocked</b><br>` +
+            `1. Click the lock icon 🔒 or site controls in your address bar (e.g. <code>http://localhost:8080</code>).<br>` +
+            `2. Toggle Microphone to <b>Allow</b>.<br>` +
+            `3. Click the <b>🔄 Re-Request Mic Permission</b> button above.`;
+    } else if (state === 'not_found') {
+        badge.className = 'badge disconnected';
+        badge.innerText = '⚠️ Mic Status: No Hardware Found';
+        help.className = 'mic-perm-help error';
+        help.innerText = 'No physical microphone hardware detected on system. Please connect an audio input device.';
+    } else {
+        badge.className = 'badge';
+        badge.innerText = '🟡 Mic Status: Permission Required';
+        help.className = 'mic-perm-help';
+        help.innerText = 'Click "🎙️ Voice Capture" or "🔄 Re-Request Mic Permission" to trigger browser permission dialog.';
+    }
+}
+
+function reRequestMicPermission() {
+    addLog('sys', '🔄 Triggering browser system microphone permission request...');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        addLog('alarm', 'Microphone access is not supported by this browser.');
+        updateMicBadge('denied');
+        return;
+    }
+
+    navigator.mediaDevices.getUserMedia({ audio: true })
+        .then(stream => {
+            addLog('sys', '🟢 System Microphone Access Granted!');
+            micPermState = 'granted';
+            updateMicBadge('granted');
+            stream.getTracks().forEach(track => track.stop());
+        })
+        .catch(err => {
+            addLog('alarm', `System Microphone Access Refused: [${err.name}] ${err.message}`);
+            if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+                updateMicBadge('not_found');
+            } else {
+                micPermState = 'denied';
+                updateMicBadge('denied', err.message);
+            }
+        });
+}
+
 function triggerVoiceCapture() {
     const btn = document.getElementById('btn-mic');
     
+    if (micPermState === 'denied') {
+        addLog('alarm', '⚠️ Cannot start voice capture: Microphone access is denied. Click "🔄 Re-Request Mic Permission".');
+        updateMicBadge('denied');
+        return;
+    }
+
     if ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window) {
         const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
         const recognition = new SpeechRecognition();
@@ -98,6 +183,7 @@ function triggerVoiceCapture() {
         recognition.onstart = () => {
             addLog('sys', '🎙️ System Microphone Activated. Speak your command now!');
             if (btn) btn.innerText = '🔴 Listening...';
+            updateMicBadge('granted');
         };
 
         recognition.onresult = (event) => {
@@ -110,6 +196,10 @@ function triggerVoiceCapture() {
         recognition.onerror = (event) => {
             addLog('alarm', `Microphone recognition error: ${event.error}`);
             if (btn) btn.innerText = '🎙️ Voice Capture (STT)';
+            if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+                micPermState = 'denied';
+                updateMicBadge('denied');
+            }
             fallbackMediaRecorderMic();
         };
 
@@ -131,6 +221,7 @@ function fallbackMediaRecorderMic() {
     const btn = document.getElementById('btn-mic');
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         addLog('alarm', 'Microphone access is not supported by this browser.');
+        updateMicBadge('denied');
         return;
     }
 
@@ -138,6 +229,8 @@ function fallbackMediaRecorderMic() {
         .then(stream => {
             addLog('sys', '🎙️ System Microphone Access Granted. Recording audio buffer...');
             if (btn) btn.innerText = '🔴 Recording Audio...';
+            micPermState = 'granted';
+            updateMicBadge('granted');
             
             const mediaRecorder = new MediaRecorder(stream);
             const chunks = [];
@@ -165,8 +258,14 @@ function fallbackMediaRecorderMic() {
             setTimeout(() => mediaRecorder.stop(), 3000);
         })
         .catch(err => {
-            addLog('alarm', `System Microphone Access Refused: ${err.message}`);
+            addLog('alarm', `System Microphone Access Refused: [${err.name}] ${err.message}`);
             if (btn) btn.innerText = '🎙️ Voice Capture (STT)';
+            if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+                updateMicBadge('not_found');
+            } else {
+                micPermState = 'denied';
+                updateMicBadge('denied', err.message);
+            }
         });
 }
 
@@ -269,4 +368,7 @@ function updatePipelineInspector(room, sender, text) {
     document.getElementById('stg-040-detail').innerText = isAlarm ? `Action: CMD_BIG_ALARM` : `Action: Standard Response`;
 }
 
-window.onload = connect;
+window.onload = () => {
+    connect();
+    checkMicPermissions();
+};

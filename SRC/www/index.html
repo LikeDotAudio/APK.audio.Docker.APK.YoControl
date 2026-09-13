@@ -50,14 +50,21 @@
             <button id="btn-send" class="btn-primary" onclick="sendTurn()">🚀 Dispatch Turn to APK:Yo</button>
 
             <div class="trigger-section">
-                <label class="section-label">Quick Command Triggers:</label>
+                <label class="section-label">Quick Command Triggers &amp; Voice Permissions:</label>
                 <div class="btn-group">
                     <button class="btn-danger" onclick="triggerAlarm()">🚨 Big Alarm SOS</button>
                     <button class="btn-warning" id="btn-mic" onclick="triggerVoiceCapture()">🎙️ Voice Capture (STT)</button>
+                    <button class="btn-secondary" id="btn-re-request-mic" onclick="reRequestMicPermission()">🔄 Re-Request Mic Permission</button>
                     <button class="btn-secondary" onclick="triggerEcho()">📻 Bus Echo</button>
 
                     <button class="btn-secondary" onclick="quickCommand('open meter 1')">📊 Open Meter 1</button>
                     <button class="btn-secondary" onclick="quickCommand('open scope 2')">📈 Open Scope 2</button>
+                </div>
+                <div id="mic-perm-banner" class="mic-perm-banner" style="margin-top: 10px; display: none;">
+                    <div class="flex-gap" style="align-items:center;">
+                        <span id="mic-perm-badge" class="badge">Mic Status: Checking...</span>
+                    </div>
+                    <div id="mic-perm-help" class="mic-perm-help"></div>
                 </div>
             </div>
         </div>
