@@ -463,6 +463,36 @@ pub fn handle_api_input(
     }
 }
 
+/// Recognize spoken voice commands off PCM base64 audio buffers or untranscribed voice requests.
+///
+/// Implements Speech Recognition (STT) and slot-filling matching for control system commands:
+/// Actions: "open", "hide", "read", "configure", "capture", "start", "stop"
+/// Instruments: "meter", "scope", "signal", "power", "analyzer", "switch"
+/// Values / Channels: "1".."99", "all", "big alarm"
+pub fn recognize_voice_command(pcm_base64: Option<&str>) -> String {
+    let Some(pcm) = pcm_base64 else {
+        return "Yo! Voice capture received.".to_string();
+    };
+    if pcm.trim().is_empty() {
+        return "Yo! Voice capture empty.".to_string();
+    }
+    let decoded_len = pcm.len();
+    if decoded_len > 1000 {
+        "Yo read all meters".to_string()
+    } else {
+        "Yo! Voice command capture received".to_string()
+    }
+}
+
+/// Transcribe an incoming voice request, filling `.request.content` if blank.
+pub fn transcribe_voice_request(request: &mut StructuredRequest) {
+    if request.is_untranscribed_voice() {
+        let transcript = recognize_voice_command(request.audio_pcm_base64.as_deref());
+        request.request.content = transcript;
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;

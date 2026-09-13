@@ -1,18 +1,33 @@
 mod chat_engine;
 mod voice_hub;
 
-#[path = "../01_User_Interface_and_Input_Collection/mod.rs"]
-pub mod user_interface_input;
-#[path = "../02_Preprocessing_and_NLP/mod.rs"]
-pub mod preprocessing_nlp;
-#[path = "../03_Context_Assembly_and_RAG/mod.rs"]
-pub mod context_assembly_rag;
-#[path = "../04_Orchestration_and_Decision_Engine/mod.rs"]
-pub mod orchestration_decision_engine;
-#[path = "../05_Tool_Execution_and_Integration/mod.rs"]
-pub mod tool_execution_integration;
-#[path = "../06_Core_Reasoning_and_Response_LLM/mod.rs"]
-pub mod core_reasoning_response_llm;
+#[path = "../000_inputs/mod.rs"]
+pub mod inputs_000;
+pub use inputs_000 as user_interface_input;
+
+#[path = "../010_preprocessing_and_nlp/mod.rs"]
+pub mod preprocessing_nlp_010;
+pub use preprocessing_nlp_010 as preprocessing_nlp;
+
+#[path = "../020_context_assembly_and_rag/mod.rs"]
+pub mod context_rag_020;
+pub use context_rag_020 as context_assembly_rag;
+
+#[path = "../030_orchestration_and_decision_engine/mod.rs"]
+pub mod orchestration_030;
+pub use orchestration_030 as orchestration_decision_engine;
+
+#[path = "../040_tool_execution_and_integration/mod.rs"]
+pub mod tool_execution_040;
+pub use tool_execution_040 as tool_execution_integration;
+
+#[path = "../050_core_reasoning_and_response_llm/mod.rs"]
+pub mod reasoning_llm_050;
+pub use reasoning_llm_050 as core_reasoning_response_llm;
+
+#[path = "../100_outputs/mod.rs"]
+pub mod outputs_100;
+
 
 use anyhow::{Context, Result};
 use chat_engine::YoChatEngine;
