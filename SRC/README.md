@@ -6,10 +6,12 @@ It enables real-time device-to-device chat communication over WebSockets (`ws://
 
 ## Architecture & Features
 
-- **WebSocket Chat Server**: Accepts TCP/WS client connections on port `8080`.
-- **Device-to-Device Room Broadcasting**: Instantly broadcasts messages to all connected WS devices across rooms.
-- **MQTT Bus Tie-in**: Relays WS chat messages to/from `APK.audio/Yo/chat/reply` and `APK.audio/Yo/announce`.
-- **YO Agent Replies**: Auto-processes room chat queries and announces responses.
+- **Nearly 100% Native Rust Runtime**: The container runtime in `APK:Yo/SRC` is written entirely in Rust (`tokio`, `tokio-tungstenite`, `rumqttc`, `serde_json`).
+- **`000_Input` Stage (Chat & Voice STT Ingestion)**: Ingests WebSocket text frames, MQTT bus chat messages (`APK.audio/Yo/chat/input/#`), and raw Base64 PCM voice capture audio buffers (`APK.audio/Yo/voice/capture`).
+- **Control System Pipeline**: Processes inputs through Stage 002 (NLP/Intent), Stage 003 (Context/RAG), Stage 004 (Orchestration/Decision), Stage 005 (Tool & Hardware Control: CEPO, Multimeter, Scope, PSU), and Stage 006 (Response Synthesis).
+- **`100_Outputs` Stage (Text & Voice TTS Output Hub)**:
+  - **Text Outputs**: Broadcasts WebSocket text frames across rooms and publishes MQTT chat messages to `APK.audio/Gui/Chat/Message`.
+  - **Audio / Voice Synthesis (TTS) Outputs**: Generates synthesized PCM WAV buffers (`VoiceSynthPluginHub`) published to `APK.audio/Yo/speech/audio`, `APK.audio/Yo/speech/say`, `APK.audio/Yo/announce`, and Big Alarm sirens (`APK.audio/Yo/alarm`).
 
 ## Connection
 

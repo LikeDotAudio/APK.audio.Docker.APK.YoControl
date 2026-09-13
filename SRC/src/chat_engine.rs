@@ -66,6 +66,20 @@ pub struct YoSpeechPayload {
     pub timestamp_ms: u64,
 }
 
+impl YoSpeechPayload {
+    pub fn new(speaker: impl Into<String>, text: impl Into<String>, is_alert: bool, timestamp_ms: u64) -> Self {
+        Self {
+            speaker: speaker.into(),
+            text: text.into(),
+            is_alert,
+            voice: "en-US".to_string(),
+            pitch: 1.0,
+            rate: 1.0,
+            timestamp_ms,
+        }
+    }
+}
+
 /// Internal state of a Chat Room managed by YoChatEngine
 #[derive(Debug, Default)]
 pub struct RoomState {

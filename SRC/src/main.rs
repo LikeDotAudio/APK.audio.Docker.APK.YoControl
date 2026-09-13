@@ -465,20 +465,17 @@ async fn main() -> Result<()> {
                                         }
 
                                         // 2. Publish Voice Synth speech payload for WebSpeech / TTS clients
-                                        let speech_payload = serde_json::json!({
-                                            "speaker": "YO",
-                                            "text": engine_reply.reply,
-                                            "is_alert": engine_reply.is_alert,
-                                            "voice": "en-US",
-                                            "pitch": 1.0,
-                                            "rate": 1.0,
-                                            "timestamp_ms": current_time_ms()
-                                        });
+                                        let speech_payload = serde_json::to_string(&chat_engine::YoSpeechPayload::new(
+                                            "YO",
+                                            &engine_reply.reply,
+                                            engine_reply.is_alert,
+                                            current_time_ms(),
+                                        )).unwrap_or_default();
                                         let _ = mqtt_client
-                                            .publish("APK.audio/Yo/speech/say", QoS::AtLeastOnce, false, speech_payload.to_string())
+                                            .publish("APK.audio/Yo/speech/say", QoS::AtLeastOnce, false, speech_payload.clone())
                                             .await;
                                         let _ = mqtt_client
-                                            .publish("APK.audio/Yo/announce", QoS::AtLeastOnce, false, speech_payload.to_string())
+                                            .publish("APK.audio/Yo/announce", QoS::AtLeastOnce, false, speech_payload)
                                             .await;
 
                                         let reply_payload = serde_json::json!({
