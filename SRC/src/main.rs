@@ -232,17 +232,26 @@ async fn main() -> Result<()> {
                 if let Ok(n) = stream.peek(&mut buf).await {
                     let req_str = String::from_utf8_lossy(&buf[..n]);
                     if req_str.starts_with("GET ") && !req_str.to_lowercase().contains("upgrade: websocket") {
-                        let html = web_ui::get_debug_ui_html(ws_port);
+                        let (content_type, body) = if req_str.starts_with("GET /style.css") {
+                            ("text/css; charset=utf-8", web_ui::get_style_css())
+                        } else if req_str.starts_with("GET /app.js") {
+                            ("application/javascript; charset=utf-8", web_ui::get_app_js())
+                        } else {
+                            ("text/html; charset=utf-8", web_ui::get_index_html())
+                        };
+
                         let response = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                            html.len(),
-                            html
+                            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            content_type,
+                            body.len(),
+                            body
                         );
                         let _ = stream.write_all(response.as_bytes()).await;
                         let _ = stream.flush().await;
                         return;
                     }
                 }
+
 
                 let ws_stream = match accept_async(stream).await {
                     Ok(s) => s,

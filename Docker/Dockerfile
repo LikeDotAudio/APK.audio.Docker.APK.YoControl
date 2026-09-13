@@ -36,12 +36,15 @@ COPY Cargo.lock Cargo.lock
 # Python half is the readable statement of each stage contract, held against the
 # Rust by SRC/stage_parity.py; it is not something the container runs.
 COPY src src
-COPY 01_User_Interface_and_Input_Collection 01_User_Interface_and_Input_Collection
-COPY 02_Preprocessing_and_NLP 02_Preprocessing_and_NLP
-COPY 03_Context_Assembly_and_RAG 03_Context_Assembly_and_RAG
-COPY 04_Orchestration_and_Decision_Engine 04_Orchestration_and_Decision_Engine
-COPY 05_Tool_Execution_and_Integration 05_Tool_Execution_and_Integration
-COPY 06_Core_Reasoning_and_Response_LLM 06_Core_Reasoning_and_Response_LLM
+COPY www www
+COPY 000_inputs 000_inputs
+COPY 010_preprocessing_and_nlp 010_preprocessing_and_nlp
+COPY 020_context_assembly_and_rag 020_context_assembly_and_rag
+COPY 030_orchestration_and_decision_engine 030_orchestration_and_decision_engine
+COPY 040_tool_execution_and_integration 040_tool_execution_and_integration
+COPY 050_core_reasoning_and_response_llm 050_core_reasoning_and_response_llm
+COPY 100_outputs 100_outputs
+
 
 # --locked: build the resolution Cargo.lock names, or fail saying so. Without it
 # the copy above is only half kept — the lock is copied in and then allowed to be
@@ -67,4 +70,7 @@ ENV RUST_LOG=info \
     TOPIC_LISTEN=APK.audio/Yo/commands/# \
     TOPIC_PUBLISH=APK.audio/Yo/status
 
+EXPOSE 8080
+
 ENTRYPOINT ["/usr/local/bin/apk-yo"]
+

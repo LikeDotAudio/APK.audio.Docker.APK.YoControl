@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>APK:Yo — Docker Control System & Debug UI</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header>
+        <div class="brand">
+            <h1>🎙️ APK:Yo Control System</h1>
+            <span class="badge online" id="runtime-badge">Docker Container Online</span>
+            <span class="badge" id="port-badge">WS/HTTP: 8080</span>
+        </div>
+        <div id="status-summary" class="status-summary">
+            Connecting to APK:Yo WebSocket server...
+        </div>
+    </header>
+
+    <div class="main-layout">
+        <!-- Panel 1: Interactive Control & Test Console -->
+        <div class="card">
+            <div class="card-header">
+                <span>🎛️ Interactive Turn Tester</span>
+                <span id="conn-indicator" class="badge disconnected">Disconnected</span>
+            </div>
+
+            <div class="grid-2col">
+                <div class="form-group">
+                    <label for="input-room">Target Room Scope</label>
+                    <select id="input-room">
+                        <option value="Global">Global</option>
+                        <option value="studio-a">Studio A</option>
+                        <option value="studio-b">Studio B</option>
+                        <option value="control-room">Control Room</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="input-sender">Sender Identity</label>
+                    <input type="text" id="input-sender" value="Operator-1">
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="input-text">Input Command / Voice Prompt</label>
+                <textarea id="input-text" rows="3" placeholder="Type a command (e.g. 'open meter 1', 'read all meters', 'fire in booth')...">Yo read all meters</textarea>
+            </div>
+
+            <button id="btn-send" class="btn-primary" onclick="sendTurn()">🚀 Dispatch Turn to APK:Yo</button>
+
+            <div class="trigger-section">
+                <label class="section-label">Quick Command Triggers:</label>
+                <div class="btn-group">
+                    <button class="btn-danger" onclick="triggerAlarm()">🚨 Big Alarm SOS</button>
+                    <button class="btn-warning" onclick="triggerVoiceCapture()">🎙️ Voice Capture (STT)</button>
+                    <button class="btn-secondary" onclick="triggerEcho()">📻 Bus Echo</button>
+                    <button class="btn-secondary" onclick="quickCommand('open meter 1')">📊 Open Meter 1</button>
+                    <button class="btn-secondary" onclick="quickCommand('open scope 2')">📈 Open Scope 2</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Panel 2: Synthesized Audio & Voice Player -->
+        <div class="card">
+            <div class="card-header">
+                <span>🔊 Voice Synthesis & TTS Output Hub</span>
+                <span class="badge">ToneWavSynthesizer</span>
+            </div>
+            <p class="description-text">
+                Synthesized audio WAV buffers produced by <code>100_outputs</code> (Talkback TTS & Big Alarm Sirens) automatically load and play here:
+            </p>
+            <audio id="tts-player" controls autoplay></audio>
+
+            <div class="form-group" style="margin-top:15px;">
+                <label for="tts-text-input">Manual TTS Synthesis Test</label>
+                <div class="flex-gap">
+                    <input type="text" id="tts-text-input" value="Testing APK:Yo built-in WAV voice synthesizer" style="flex:1;">
+                    <button class="btn-primary" onclick="synthesizeTestSpeech()">Synthesize WAV</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 7-Stage Pipeline Telemetry & Debug Logs -->
+    <div class="main-layout" style="margin-top:20px;">
+        <!-- 7-Stage Pipeline Inspector -->
+        <div class="card">
+            <div class="card-header">
+                <span>⚙️ 7-Stage Pipeline Inspector</span>
+                <span class="badge">Pure Rust</span>
+            </div>
+            <div class="pipeline-stages">
+                <div class="stage-box">
+                    <div class="stage-title"><span>Stage 000 — Inputs</span><span id="stg-000-badge" class="stage-badge">READY</span></div>
+                    <div class="stage-detail" id="stg-000-detail">Awaiting ingest turn...</div>
+                </div>
+                <div class="stage-box">
+                    <div class="stage-title"><span>Stage 010 — Preprocessing & NLP</span><span id="stg-010-badge" class="stage-badge">READY</span></div>
+                    <div class="stage-detail" id="stg-010-detail">Awaiting NLP intent classification...</div>
+                </div>
+                <div class="stage-box">
+                    <div class="stage-title"><span>Stage 020 — Context Assembly & RAG</span><span id="stg-020-badge" class="stage-badge">READY</span></div>
+                    <div class="stage-detail" id="stg-020-detail">Awaiting grounded context assembly...</div>
+                </div>
+                <div class="stage-box">
+                    <div class="stage-title"><span>Stage 030 — Orchestration & Decision</span><span id="stg-030-badge" class="stage-badge">READY</span></div>
+                    <div class="stage-detail" id="stg-030-detail">Awaiting sequence plan generation...</div>
+                </div>
+                <div class="stage-box">
+                    <div class="stage-title"><span>Stage 040 — Tool Execution</span><span id="stg-040-badge" class="stage-badge">READY</span></div>
+                    <div class="stage-detail" id="stg-040-detail">Awaiting bench tool dispatch...</div>
+                </div>
+                <div class="stage-box">
+                    <div class="stage-title"><span>Stage 050 — Core Reasoning & LLM</span><span id="stg-050-badge" class="stage-badge">READY</span></div>
+                    <div class="stage-detail" id="stg-050-detail">Awaiting response synthesis...</div>
+                </div>
+                <div class="stage-box">
+                    <div class="stage-title"><span>Stage 100 — Outputs</span><span id="stg-100-badge" class="stage-badge">READY</span></div>
+                    <div class="stage-detail" id="stg-100-detail">Awaiting Global Chat & Audio dispatch...</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Live Event Stream Log -->
+        <div class="card">
+            <div class="card-header">
+                <span>📋 Live Debug & Event Stream Log</span>
+                <button class="btn-secondary small" onclick="clearLogs()">Clear Log</button>
+            </div>
+            <div class="log-container" id="log-box">
+                <div class="log-entry sys">
+                    <span class="time">[00:00:00]</span>
+                    <span>APK:Yo Docker Web Container initialized. Connected to local runtime.</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
