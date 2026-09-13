@@ -208,6 +208,7 @@ async fn main() -> Result<()> {
     let ws_tx_clone = ws_tx.clone();
     let mqtt_client_ws = mqtt_client.clone();
     let engine_ws = chat_engine.clone();
+    let voice_hub_ws = voice_hub.clone();
 
     tokio::spawn(async move {
         let addr = format!("0.0.0.0:{}", ws_port);
@@ -226,15 +227,17 @@ async fn main() -> Result<()> {
             let mut ws_rx_conn = ws_tx_clone.subscribe();
             let mqtt_c = mqtt_client_ws.clone();
             let engine = engine_ws.clone();
+            let v_hub = voice_hub_ws.clone();
 
             tokio::spawn(async move {
                 let mut buf = [0u8; 512];
                 if let Ok(n) = stream.peek(&mut buf).await {
                     let req_str = String::from_utf8_lossy(&buf[..n]);
-                    if req_str.starts_with("GET ") && !req_str.to_lowercase().contains("upgrade: websocket") {
-                        let (content_type, body) = if req_str.starts_with("GET /style.css") {
+                    if (req_str.starts_with("GET ") || req_str.starts_with("HEAD ")) && !req_str.to_lowercase().contains("upgrade: websocket") {
+                        let is_head = req_str.starts_with("HEAD ");
+                        let (content_type, body) = if req_str.contains(" /style.css") {
                             ("text/css; charset=utf-8", web_ui::get_style_css())
-                        } else if req_str.starts_with("GET /app.js") {
+                        } else if req_str.contains(" /app.js") {
                             ("application/javascript; charset=utf-8", web_ui::get_app_js())
                         } else {
                             ("text/html; charset=utf-8", web_ui::get_index_html())
@@ -244,13 +247,14 @@ async fn main() -> Result<()> {
                             "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                             content_type,
                             body.len(),
-                            body
+                            if is_head { "" } else { body }
                         );
                         let _ = stream.write_all(response.as_bytes()).await;
                         let _ = stream.flush().await;
                         return;
                     }
                 }
+
 
 
                 let ws_stream = match accept_async(stream).await {
@@ -286,16 +290,26 @@ async fn main() -> Result<()> {
                                     let _ = ws_tx_conn.send(user_json);
                                 }
 
+                                let audio_pcm_base64 = if engine_reply.command_action.as_deref() == Some("CMD_BIG_ALARM") {
+                                    v_hub.generate_big_alarm_siren(5.0).ok().map(|buf| buf.pcm_base64)
+                                } else {
+                                    v_hub.synthesize_speech(&engine_reply.reply).ok().map(|buf| buf.pcm_base64)
+                                };
+
+
                                 let global_reply = serde_json::json!({
                                     "kind": "said",
                                     "clientId": "apk-yo-chat-engine",
                                     "from": {
                                         "id": "YO",
                                         "name": "YO",
-                                        "service": "Chat Agent",
+                                        "service": if engine_reply.is_alert { "Big Alarm" } else { "Voice Synth" },
                                         "admin": true
                                     },
                                     "text": engine_reply.reply,
+                                    "audio_pcm_base64": audio_pcm_base64,
+                                    "command_action": engine_reply.command_action,
+                                    "is_alert": engine_reply.is_alert,
                                     "at": current_time_ms()
                                 });
 
@@ -303,6 +317,7 @@ async fn main() -> Result<()> {
                                 let _ = ws_tx_conn.send(global_reply_str.clone());
                                 let _ = mqtt_c.publish(GLOBAL_CHAT_TOPIC, QoS::AtLeastOnce, false, global_reply_str).await;
                             }
+
                         }
                     }
                 }

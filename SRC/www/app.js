@@ -112,10 +112,37 @@ function handleIncomingPayload(data, rawText) {
         
         document.getElementById('stg-050-detail').innerText = `Reply: "${text}"`;
         document.getElementById('stg-100-detail').innerText = `Dispatched to Global Chat MQTT & WS stream`;
+
+        playSynthesizedAudio(data.audio_pcm_base64 || data.pcm, text);
     } else {
         addLog('in', `[JSON] ${rawText}`);
     }
 }
+
+function playSynthesizedAudio(base64Pcm, text) {
+    if (base64Pcm && base64Pcm.length > 10) {
+        const player = document.getElementById('tts-player');
+        player.src = 'data:audio/wav;base64,' + base64Pcm;
+        player.play().catch(e => {
+            console.log('Autoplay audio play blocked by browser policy:', e);
+            if ('speechSynthesis' in window && text) {
+                speakWebSpeech(text);
+            }
+        });
+    } else if (text && 'speechSynthesis' in window) {
+        speakWebSpeech(text);
+    }
+}
+
+function speakWebSpeech(text) {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = 1.0;
+    utterance.pitch = 1.0;
+    window.speechSynthesis.speak(utterance);
+}
+
 
 function updatePipelineInspector(room, sender, text) {
     document.getElementById('stg-000-detail').innerText = `Scope: ${room} | User: ${sender} | Text: "${text}"`;
