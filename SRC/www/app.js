@@ -294,6 +294,8 @@ function handleIncomingPayload(data, rawText) {
     }
 }
 
+let lastSpokenText = '';
+
 function populateVoiceList() {
     if (!('speechSynthesis' in window)) return;
     const voiceSelect = document.getElementById('voice-select');
@@ -301,6 +303,8 @@ function populateVoiceList() {
     
     const voices = window.speechSynthesis.getVoices();
     if (!voices || voices.length === 0) return;
+    
+    const currentSelection = voiceSelect.value;
     voiceSelect.innerHTML = '';
     
     voices.forEach((voice, index) => {
@@ -308,10 +312,29 @@ function populateVoiceList() {
         option.textContent = `${voice.name} (${voice.lang})`;
         option.value = index;
         if (voice.default || voice.lang.startsWith('en')) {
-            option.selected = true;
+            if (currentSelection === '') {
+                option.selected = true;
+            }
         }
         voiceSelect.appendChild(option);
     });
+
+    if (currentSelection !== '' && voices[currentSelection]) {
+        voiceSelect.value = currentSelection;
+    }
+
+    if (!voiceSelect.dataset.hasListener) {
+        voiceSelect.dataset.hasListener = 'true';
+        voiceSelect.onchange = () => {
+            const selectedVoiceName = voiceSelect.options[voiceSelect.selectedIndex] ? voiceSelect.options[voiceSelect.selectedIndex].text : '';
+            addLog('sys', `🔊 Synthesizer Voice switched to: "${selectedVoiceName}"`);
+            const fallbackText = document.getElementById('tts-text-input') ? document.getElementById('tts-text-input').value.trim() : '';
+            const textToSpeak = lastSpokenText || fallbackText;
+            if (textToSpeak) {
+                speakWebSpeech(textToSpeak);
+            }
+        };
+    }
 }
 
 if ('speechSynthesis' in window) {
@@ -320,6 +343,7 @@ if ('speechSynthesis' in window) {
 
 function speakWebSpeech(text) {
     if (!('speechSynthesis' in window) || !text) return;
+    lastSpokenText = text;
     window.speechSynthesis.cancel();
 
     const cleanText = text.replace(/[\r\n]+/g, '. ').trim();
@@ -347,9 +371,6 @@ function playSynthesizedAudio(base64Pcm, text) {
     }
 }
 
-
-
-
 function updatePipelineInspector(room, sender, text) {
     document.getElementById('stg-000-detail').innerText = `Scope: ${room} | User: ${sender} | Text: "${text}"`;
     
@@ -371,4 +392,5 @@ function updatePipelineInspector(room, sender, text) {
 window.onload = () => {
     connect();
     checkMicPermissions();
+    populateVoiceList();
 };
