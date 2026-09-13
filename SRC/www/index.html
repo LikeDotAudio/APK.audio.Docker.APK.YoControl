@@ -64,22 +64,27 @@
         <!-- Panel 2: Synthesized Audio & Voice Player -->
         <div class="card">
             <div class="card-header">
-                <span>🔊 Voice Synthesis & TTS Output Hub</span>
-                <span class="badge">ToneWavSynthesizer</span>
+                <span>🔊 Voice Synthesis & Spoken TTS Output Hub</span>
+                <span class="badge">Text-to-Speech Engine</span>
+            </div>
+            <div class="form-group">
+                <label for="voice-select">Speech Synthesizer Voice</label>
+                <select id="voice-select"></select>
             </div>
             <p class="description-text">
-                Synthesized audio WAV buffers produced by <code>100_outputs</code> (Talkback TTS & Big Alarm Sirens) automatically load and play here:
+                Spoken text responses produced by <code>100_outputs</code> automatically read aloud via Text-to-Speech (TTS):
             </p>
-            <audio id="tts-player" controls autoplay></audio>
+            <audio id="tts-player" controls></audio>
 
             <div class="form-group" style="margin-top:15px;">
                 <label for="tts-text-input">Manual TTS Synthesis Test</label>
                 <div class="flex-gap">
-                    <input type="text" id="tts-text-input" value="Testing APK:Yo built-in WAV voice synthesizer" style="flex:1;">
-                    <button class="btn-primary" onclick="synthesizeTestSpeech()">Synthesize WAV</button>
+                    <input type="text" id="tts-text-input" value="Yo! Testing APK:Yo text to speech synthesizer" style="flex:1;">
+                    <button class="btn-primary" onclick="synthesizeTestSpeech()">🗣️ Speak Text</button>
                 </div>
             </div>
         </div>
+
     </div>
 
     <!-- 7-Stage Pipeline Telemetry & Debug Logs -->

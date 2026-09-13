@@ -119,29 +119,65 @@ function handleIncomingPayload(data, rawText) {
     }
 }
 
-function playSynthesizedAudio(base64Pcm, text) {
-    if (base64Pcm && base64Pcm.length > 10) {
-        const player = document.getElementById('tts-player');
-        player.src = 'data:audio/wav;base64,' + base64Pcm;
-        player.play().catch(e => {
-            console.log('Autoplay audio play blocked by browser policy:', e);
-            if ('speechSynthesis' in window && text) {
-                speakWebSpeech(text);
-            }
-        });
-    } else if (text && 'speechSynthesis' in window) {
-        speakWebSpeech(text);
-    }
+function populateVoiceList() {
+    if (!('speechSynthesis' in window)) return;
+    const voiceSelect = document.getElementById('voice-select');
+    if (!voiceSelect) return;
+    
+    const voices = window.speechSynthesis.getVoices();
+    if (!voices || voices.length === 0) return;
+    voiceSelect.innerHTML = '';
+    
+    voices.forEach((voice, index) => {
+        const option = document.createElement('option');
+        option.textContent = `${voice.name} (${voice.lang})`;
+        option.value = index;
+        if (voice.default || voice.lang.startsWith('en')) {
+            option.selected = true;
+        }
+        voiceSelect.appendChild(option);
+    });
+}
+
+if ('speechSynthesis' in window) {
+    window.speechSynthesis.onvoiceschanged = populateVoiceList;
 }
 
 function speakWebSpeech(text) {
-    if (!('speechSynthesis' in window)) return;
+    if (!('speechSynthesis' in window) || !text) return;
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
+
+    const cleanText = text.replace(/[\r\n]+/g, '. ').trim();
+    if (!cleanText) return;
+
+    const utterance = new SpeechSynthesisUtterance(cleanText);
     utterance.rate = 1.0;
     utterance.pitch = 1.0;
+
+    const voiceSelect = document.getElementById('voice-select');
+    const voices = window.speechSynthesis.getVoices();
+    if (voiceSelect && voiceSelect.value !== '' && voices[voiceSelect.value]) {
+        utterance.voice = voices[voiceSelect.value];
+    } else {
+        const pref = voices.find(v => v.lang.startsWith('en'));
+        if (pref) utterance.voice = pref;
+    }
+
     window.speechSynthesis.speak(utterance);
 }
+
+function playSynthesizedAudio(base64Pcm, text) {
+    if (text) {
+        speakWebSpeech(text);
+    }
+    if (base64Pcm && base64Pcm.length > 10) {
+        const player = document.getElementById('tts-player');
+        if (player) {
+            player.src = 'data:audio/wav;base64,' + base64Pcm;
+        }
+    }
+}
+
 
 
 function updatePipelineInspector(room, sender, text) {
