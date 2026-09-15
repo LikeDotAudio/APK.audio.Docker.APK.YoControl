@@ -18,4 +18,16 @@ services:
       - TOPIC_CHAT_OUT=APK.audio/Yo/chat/reply
       - TOPIC_ANNOUNCE=APK.audio/Yo/announce
       - TOPIC_STATUS=APK.audio/Yo/status
+      # LOGGER STORAGE: this container's folder on the bench-wide log volume.
+      - APKAUDIO_LOG_DIR=/logs/apk-yo
+    volumes:
+      - type: volume
+        source: apk-audio-logs
+        target: /logs
     network_mode: host
+
+# LOGGER STORAGE — owned by DATABSE:volume:Log STORAGE, which must be up first.
+volumes:
+  apk-audio-logs:
+    name: apk-audio-logs
+    external: true
