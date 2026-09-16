@@ -41,7 +41,7 @@ on, the history, the ordered roster, and the scored chunks that survived retriev
 
 ## Verifying
 
-    cargo test --offline context_assembly_rag        # from APK:DOCKERS/APK:Yo
+    cargo test --offline context_assembly_rag        # from APK:PODS/APK:Yo
     python3 03_Context_Assembly_and_RAG/handler.py   # the same assertions, Python side
 
 Ruled by `PLAN-920.01`.

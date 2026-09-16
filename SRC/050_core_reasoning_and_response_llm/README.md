@@ -53,5 +53,5 @@ at all.
 ## Verifying
 
 ```bash
-cargo test --offline core_reasoning     # from APK:DOCKERS/APK:Yo/
+cargo test --offline core_reasoning     # from APK:PODS/APK:Yo/
 ```

@@ -1,4 +1,4 @@
-# APK:DOCKERS/APK:Yo — Rust backend service for the APK.audio bus
+# APK:PODS/APK:Yo — Rust backend service for the APK.audio bus
 
 # ---------- Build Stage ----------
 # 1.94, what every other Rust stack here pins and what the committed Cargo.lock

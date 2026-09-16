@@ -44,7 +44,7 @@ forwards it outward.
 ## Verify
 
 ```bash
-cd "APK:DOCKERS/APK:Yo" && cargo test
+cd "APK:PODS/APK:Yo" && cargo test
 ```
 
 `handler.py` is the Python parallel of `mod.rs` and must agree with it step for step.
