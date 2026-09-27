@@ -66,9 +66,9 @@ COPY --from=builder /usr/src/apk-yo/target/release/apk-yo /usr/local/bin/apk-yo
 ENV RUST_LOG=info \
     MQTT_HOST=localhost \
     MQTT_PORT=1883 \
-    MQTT_CLIENT_ID=apk-yo-agent \
-    TOPIC_LISTEN=APK.audio/Yo/commands/# \
-    TOPIC_PUBLISH=APK.audio/Yo/status
+    MQTT_CLIENT_ID=apk-yo-agent
+# No TOPIC_* variables: nothing reads them. Topics are compiled constants in
+# SRC/000_inputs/mod.rs and SRC/100_outputs/mod.rs.
 
 EXPOSE 8080
 
