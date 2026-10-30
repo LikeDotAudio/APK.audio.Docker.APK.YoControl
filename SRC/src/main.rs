@@ -547,8 +547,10 @@ fn current_time_ms() -> u64 {
 /// `CommandAction` is skipped here deliberately (`PLAN-1059.01`). It used to be handed over
 /// anyway and refused as `unknown tool`, which Stage 6 then read out to the room as the answer
 /// to what was asked — while the siren the id had already triggered was sounding.
-/// `CMD_CEPO_RACK` and `CMD_DB_QUERY` resolve the same way and this file dispatches neither
-/// (`PLAN-1060.01`).
+/// `CMD_DB_QUERY` resolves the same way and this file does not dispatch it (`PLAN-1060.01`).
+/// Stage 4's `CEPO Rack Control` row names Stage 5's `cepo.command` directly, so an
+/// `audio_control` turn that names a unit and a control ("mute Rack-12") runs Stage 5 and
+/// comes back with the publication `publish_all` sends (LOOSE-control-yocontrol-apkyo-is-not).
 /// One turn out of the pipeline. `publications` are what a Stage 5 tool asked
 /// to have sent; the caller publishes them (`publish_all`), or the tool's side
 /// effect never happens (LOOSE-control-yocontrol-main-3).
@@ -629,6 +631,17 @@ mod tests {
 
         assert_eq!(command_action, Some("CMD_BIG_ALARM".to_string()));
         assert!(is_alert);
+    }
+
+    #[test]
+    fn a_rack_command_reaches_stage_five_and_comes_back_as_a_publication() {
+        let PipelineTurn { command_action, publications, content, .. } =
+            run_pipeline("operator-1", "studio-a", "mute Rack-12 please", 1_757_000_000_000, Vec::new());
+        assert_eq!(command_action.as_deref(), Some("cepo.command"));
+        assert_eq!(publications.len(), 1, "{content}");
+        assert_eq!(publications[0].topic, "APK.audio/Cepo/Rack-12/mute/Set");
+        assert!(!publications[0].retain, "a command is a live event, never retained");
+        assert_eq!(publications[0].payload["unit"], "Rack-12");
     }
 
     #[test]

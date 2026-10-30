@@ -24,7 +24,8 @@
     "clean_text": "What is this fader doing on channel 12?",
     "intent": "audio_control",
     "entities": {
-      "channel": "12"
+      "channel": "12",
+      "control": "fader"
     },
     "redactions": [],
     "tokens": [
@@ -44,7 +45,8 @@
     "intent": "audio_control",
     "entities": {
       "gain_db": "+3",
-      "time": "14:30"
+      "time": "14:30",
+      "control": "gain"
     },
     "redactions": [],
     "tokens": [
@@ -134,7 +136,8 @@
     "intent": "audio_control",
     "entities": {
       "channel": "4",
-      "date": "2026-09-07"
+      "date": "2026-09-07",
+      "control": "mute"
     },
     "redactions": [],
     "tokens": [
@@ -210,7 +213,9 @@
     "text": "ship the spare fader to 25 Adelaide St W, M5H 1Y2",
     "clean_text": "ship the spare fader to 25 Adelaide St W, [REDACTED:POSTAL]",
     "intent": "audio_control",
-    "entities": {},
+    "entities": {
+      "control": "fader"
+    },
     "redactions": [
       "POSTAL"
     ],

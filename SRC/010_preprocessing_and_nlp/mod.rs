@@ -45,6 +45,14 @@ const AUDIO_WORDS: &[&str] = &[
     "audio", "fader", "gain", "mute", "unmute", "volume", "trim", "pan", "solo",
     "level", "db", "eq", "crosspoint", "monitor", "hz", "khz",
 ];
+/// The audio words that NAME A CONTROL — what a rack unit is told to move.
+/// A subset of `AUDIO_WORDS`: `audio`, `db`, `hz` and the like say the sentence
+/// is about sound without saying which control. The first one said is the
+/// `control` entity, which Stage 4 hands to Stage 5's `cepo.command` as its
+/// `command` (LOOSE-control-yocontrol-apkyo-is-not).
+const CONTROL_WORDS: &[&str] = &[
+    "fader", "gain", "mute", "unmute", "volume", "trim", "pan", "solo", "level", "eq",
+];
 const STATUS_WORDS: &[&str] = &[
     "status", "health", "online", "offline", "uptime", "state", "report",
     "diagnostics", "heartbeat",
@@ -584,6 +592,9 @@ pub fn extract_entities(text: &str, tokens: &[String]) -> HashMap<String, String
         }
         if let Some(value) = numeric_prefix(token, "db") {
             put("gain_db", value.to_string(), &mut entities);
+        }
+        if CONTROL_WORDS.contains(&token.as_str()) {
+            put("control", token.clone(), &mut entities);
         }
         // The spaced forms: `+3 dB`, `channel 12`.
         if let Some(next) = tokens.get(index + 1) {

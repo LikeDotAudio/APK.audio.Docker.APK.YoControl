@@ -11,11 +11,13 @@
 //! - A tool step is **never terminal**. Every sequence ends in `GenerateResponse` or
 //!   `RequestClarification`, so a tool result always gets narrated by Stage 6 rather than
 //!   returned raw to the user.
-//! - `handler` ids are the crate's existing `CMD_*` command-action vocabulary
-//!   (`src/chat_engine.rs`), not new names. `CMD_BIG_ALARM` and `CMD_SAY` are dispatched by
-//!   `src/main.rs` today; `CMD_CEPO_RACK` and `CMD_DB_QUERY` are declared here and dispatched
-//!   nowhere yet — see PLAN-921.01.
-//! - **They are therefore NOT Stage 5's `TOOLS` names, and handing one to
+//! - A `handler` is one of two vocabularies. Most are the crate's existing `CMD_*`
+//!   command-action ids (`src/chat_engine.rs`): `CMD_BIG_ALARM` and `CMD_SAY` are dispatched by
+//!   `src/main.rs`, `CMD_DB_QUERY` is declared here and dispatched nowhere yet. ONE row is a
+//!   Stage 5 tool by its own dotted name: `CEPO Rack Control` hands `cepo.command` to Stage 5,
+//!   whose publication `src/main.rs::publish_all` sends (LOOSE-control-yocontrol-apkyo-is-not —
+//!   until then no row reached Stage 5, so a tool's bus traffic was never produced at all).
+//! - **A `CMD_*` id is NOT a Stage 5 `TOOLS` name, and handing one to
 //!   `tool_execution_integration::execute_tool` is a defect, not a lookup** (`PLAN-1059.01`).
 //!   The ruling and the reason live in Stage 5's header, which owns the whitelist; a caller
 //!   threading a step from here into there asks `tool_execution_integration::route` first, and
@@ -59,8 +61,24 @@ pub struct ToolDescriptor {
     pub handler: String,
     /// Stage 2 intents that resolve to this tool.
     pub intents: Vec<String>,
-    /// Entity keys that must be present in `ProcessedIntent::entities` before a call is formed.
+    /// Parameters that must be present before a call is formed. Read off
+    /// `ProcessedIntent::entities` under the key `parameter_sources` names, else their own.
     pub required_parameters: Vec<String>,
+    /// Parameters passed when present and never asked for.
+    #[serde(default)]
+    pub optional_parameters: Vec<String>,
+    /// `parameter -> Stage 2 entity key`, for a tool whose parameter names are not Stage 2's
+    /// entity names (`cepo.command` takes `unit`; Stage 2 says `device_id`). A parameter not
+    /// listed is read under its own name.
+    #[serde(default)]
+    pub parameter_sources: HashMap<String, String>,
+}
+
+impl ToolDescriptor {
+    /// The entity key `parameter` is read from.
+    pub fn source_of<'a>(&'a self, parameter: &'a str) -> &'a str {
+        self.parameter_sources.get(parameter).map(String::as_str).unwrap_or(parameter)
+    }
 }
 
 /// The set of tools available to the orchestrator, indexed for intent resolution.
@@ -76,7 +94,8 @@ impl ToolRegistry {
 
     /// The four system tool handlers this stage was carved for.
     ///
-    /// `audio_control` and `alarm` are intents Stage 2's `predict_intent` actually emits today;
+    /// `audio_control` and `alarm` are intents Stage 2's `predict_intent` actually emits today
+    /// (`audio_control` reaches Stage 5's `cepo.command` once a unit and a control are named);
     /// `voice_synth` and `database_query` are not, so those two rows are reachable only through
     /// a registry the caller supplies or a widened Stage 2. That gap is recorded, not hidden.
     pub fn default_registry() -> Self {
@@ -86,24 +105,38 @@ impl ToolRegistry {
                 handler: "CMD_SAY".to_string(),
                 intents: vec!["voice_synth".to_string(), "speak".to_string()],
                 required_parameters: vec!["text".to_string()],
+                optional_parameters: Vec::new(),
+                parameter_sources: HashMap::new(),
             },
             ToolDescriptor {
                 name: "CEPO Rack Control".to_string(),
-                handler: "CMD_CEPO_RACK".to_string(),
+                // Stage 5's own tool name: "mute Rack-12" becomes
+                // `APK.audio/Cepo/Rack-12/mute/Set` on the bus.
+                handler: "cepo.command".to_string(),
                 intents: vec!["audio_control".to_string(), "rack_control".to_string()],
-                required_parameters: vec!["target".to_string(), "value".to_string()],
+                required_parameters: vec!["unit".to_string(), "command".to_string()],
+                optional_parameters: vec!["value".to_string()],
+                parameter_sources: HashMap::from([
+                    ("unit".to_string(), "device_id".to_string()),
+                    ("command".to_string(), "control".to_string()),
+                    ("value".to_string(), "gain_db".to_string()),
+                ]),
             },
             ToolDescriptor {
                 name: "Big Alarm".to_string(),
                 handler: "CMD_BIG_ALARM".to_string(),
                 intents: vec!["alarm".to_string(), "sos".to_string()],
                 required_parameters: Vec::new(),
+                optional_parameters: Vec::new(),
+                parameter_sources: HashMap::new(),
             },
             ToolDescriptor {
                 name: "Database Query".to_string(),
                 handler: "CMD_DB_QUERY".to_string(),
                 intents: vec!["database_query".to_string(), "lookup".to_string()],
                 required_parameters: vec!["query".to_string()],
+                optional_parameters: Vec::new(),
+                parameter_sources: HashMap::new(),
             },
         ])
     }
@@ -225,7 +258,7 @@ fn missing_parameters(
         .iter()
         .filter(|key| {
             entities
-                .get(*key)
+                .get(tool.source_of(key))
                 .map(|v| v.trim().is_empty())
                 .unwrap_or(true)
         })
@@ -233,18 +266,22 @@ fn missing_parameters(
         .collect()
 }
 
-/// Narrow the entity bag to the parameters the tool declared. A tool never receives keys it
-/// did not ask for — the bag is user-derived and Stage 5 forwards it outward.
+/// Narrow the entity bag to the parameters the tool declared, under the tool's own names. A
+/// tool never receives keys it did not ask for — the bag is user-derived and Stage 5 forwards
+/// it outward.
 fn extract_params(
     tool: &ToolDescriptor,
     entities: &HashMap<String, String>,
 ) -> HashMap<String, String> {
-    if tool.required_parameters.is_empty() {
-        return HashMap::new();
-    }
     tool.required_parameters
         .iter()
-        .filter_map(|key| entities.get(key).map(|v| (key.clone(), v.clone())))
+        .chain(&tool.optional_parameters)
+        .filter_map(|key| {
+            entities
+                .get(tool.source_of(key))
+                .filter(|v| !v.trim().is_empty())
+                .map(|v| (key.clone(), v.clone()))
+        })
         .collect()
 }
 
@@ -329,7 +366,7 @@ mod tests {
     #[test]
     fn a_tool_with_unmet_parameters_asks_instead_of_guessing() {
         let plan = orchestrate_sequence(
-            &intent("audio_control", &[("target", "master")]),
+            &intent("audio_control", &[("device_id", "Rack-12")]),
             &context(),
             &ToolRegistry::default_registry(),
         );
@@ -340,7 +377,7 @@ mod tests {
                 missing_parameters,
             } => {
                 assert_eq!(tool_name, "CEPO Rack Control");
-                assert_eq!(missing_parameters, &vec!["value".to_string()]);
+                assert_eq!(missing_parameters, &vec!["command".to_string()]);
             }
             other => panic!("expected RequestClarification, got {other:?}"),
         }
@@ -364,14 +401,24 @@ mod tests {
         let plan = orchestrate_sequence(
             &intent(
                 "audio_control",
-                &[("target", "master"), ("value", "+3"), ("session_token", "s3cret")],
+                &[
+                    ("device_id", "Rack-12"),
+                    ("control", "gain"),
+                    ("gain_db", "+3"),
+                    ("session_token", "s3cret"),
+                ],
             ),
             &context(),
             &ToolRegistry::default_registry(),
         );
         match plan.first_step() {
-            ExecutionPlan::ExecuteTool { parameters, .. } => {
-                assert_eq!(parameters.len(), 2);
+            ExecutionPlan::ExecuteTool { tool_name, parameters } => {
+                // Stage 5's tool, under Stage 5's parameter names.
+                assert_eq!(tool_name, "cepo.command");
+                assert_eq!(parameters.len(), 3);
+                assert_eq!(parameters.get("unit").map(String::as_str), Some("Rack-12"));
+                assert_eq!(parameters.get("command").map(String::as_str), Some("gain"));
+                assert_eq!(parameters.get("value").map(String::as_str), Some("+3"));
                 assert!(!parameters.contains_key("session_token"));
             }
             other => panic!("expected ExecuteTool, got {other:?}"),

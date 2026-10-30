@@ -70,7 +70,9 @@ pub const TOOLS: &[&str] = &[
 /// The `CMD_*` handler ids this stage KNOWS ABOUT AND DELIBERATELY DOES NOT RUN.
 ///
 /// Each is dispatched by `src/main.rs`'s command-action match or is declared by
-/// Stage 4 and dispatched nowhere yet. This list is a second spelling of Stage
+/// Stage 4 and dispatched nowhere yet. Stage 4's `CEPO Rack Control` row is not
+/// here: its handler is this stage's own `cepo.command`, so it routes as
+/// [`Route::Dispatch`] and its publication reaches the bus. This list is a second spelling of Stage
 /// 4's `ToolRegistry::default_registry()` handlers, and
 /// `every_stage_four_handler_routes_somewhere` is what stops the two drifting:
 /// a fifth handler added over there fails that test here until it is routed.
@@ -81,7 +83,6 @@ pub const TOOLS: &[&str] = &[
 /// twice for one sentence.
 pub const COMMAND_ACTIONS: &[&str] = &[
     "CMD_SAY",
-    "CMD_CEPO_RACK",
     "CMD_BIG_ALARM",
     "CMD_DB_QUERY",
 ];
