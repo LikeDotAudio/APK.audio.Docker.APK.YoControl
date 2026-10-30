@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -91,18 +92,85 @@ pub struct RoomState {
     pub history: VecDeque<ChatMessage>,
 }
 
+/// The environment variable naming the folder room histories are kept in.
+/// Unset or empty: history lives in memory only and a restart forgets it.
+pub const HISTORY_DIR_ENV: &str = "APK_YO_HISTORY_DIR";
+
 /// The core Rust YO Chat Engine living inside APK:Yo
 #[derive(Clone)]
 pub struct YoChatEngine {
     rooms: Arc<Mutex<HashMap<String, RoomState>>>,
     start_timestamp: u64,
+    /// Where each room's transcript is kept, one file per room, so a restart
+    /// does not forget the room (LOOSE-control-yocontrol-apkyo-is-not). `None`
+    /// keeps history in memory only.
+    store: Option<PathBuf>,
 }
 
 impl YoChatEngine {
+    /// Memory only: nothing survives the process.
     pub fn new() -> Self {
         Self {
             rooms: Arc::new(Mutex::new(HashMap::new())),
             start_timestamp: current_time_ms(),
+            store: None,
+        }
+    }
+
+    /// The engine `main` runs: kept in `$APK_YO_HISTORY_DIR` when it is set.
+    pub fn from_environment() -> Self {
+        match std::env::var(HISTORY_DIR_ENV).ok().filter(|d| !d.trim().is_empty()) {
+            Some(dir) => Self::with_store(PathBuf::from(dir)),
+            None => Self::new(),
+        }
+    }
+
+    /// Kept on disk in `dir`: every room file there is read back now, and each
+    /// turn rewrites its room's file. A folder that cannot be made or read
+    /// leaves the engine running in memory, said once on stderr — chat must not
+    /// stop because a volume is missing.
+    pub fn with_store(dir: PathBuf) -> Self {
+        let mut engine = Self::new();
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            eprintln!("apk-yo: chat history folder {} not usable ({e}); history is memory-only", dir.display());
+            return engine;
+        }
+        let mut rooms = HashMap::new();
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                    continue;
+                }
+                let Some(room) = path.file_stem().and_then(|s| s.to_str()).and_then(room_from_file_stem) else {
+                    continue;
+                };
+                let Ok(text) = std::fs::read_to_string(&path) else { continue };
+                let Ok(history) = serde_json::from_str::<Vec<ChatMessage>>(&text) else {
+                    eprintln!("apk-yo: {} is not a room history; left alone", path.display());
+                    continue;
+                };
+                let mut state = RoomState::default();
+                let start = history.len().saturating_sub(MAX_HISTORY_PER_ROOM);
+                state.history = history.into_iter().skip(start).collect();
+                rooms.insert(room, state);
+            }
+        }
+        engine.rooms = Arc::new(Mutex::new(rooms));
+        engine.store = Some(dir);
+        engine
+    }
+
+    /// Rewrite one room's file from memory: written beside it and renamed over
+    /// it, so a crash mid-write leaves the previous transcript, not half of one.
+    fn persist(&self, room_name: &str) {
+        let Some(dir) = &self.store else { return };
+        let history: Vec<ChatMessage> = match self.rooms.lock().unwrap().get(room_name) {
+            Some(room) => room.history.iter().cloned().collect(),
+            None => return,
+        };
+        if let Err(e) = write_room_file(dir, room_name, &history) {
+            eprintln!("apk-yo: room '{room_name}' history not saved: {e}");
         }
     }
 
@@ -168,6 +236,7 @@ impl YoChatEngine {
             }
         }
 
+        self.persist(room_name);
         (user_msg, response)
     }
 
@@ -356,6 +425,28 @@ fn current_time_ms() -> u64 {
         .as_millis() as u64
 }
 
+/// A room name as a file stem: hex of its bytes, so any name (`Global`,
+/// `studio/a`, `..`) is one safe file and reads back exactly.
+fn room_file_stem(room: &str) -> String {
+    room.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+fn room_from_file_stem(stem: &str) -> Option<String> {
+    if stem.is_empty() || stem.len() % 2 != 0 {
+        return None;
+    }
+    let bytes: Option<Vec<u8>> =
+        (0..stem.len()).step_by(2).map(|i| u8::from_str_radix(stem.get(i..i + 2)?, 16).ok()).collect();
+    String::from_utf8(bytes?).ok()
+}
+
+fn write_room_file(dir: &Path, room: &str, history: &[ChatMessage]) -> std::io::Result<()> {
+    let stem = room_file_stem(room);
+    let tmp = dir.join(format!("{stem}.json.tmp"));
+    std::fs::write(&tmp, serde_json::to_vec(history).map_err(std::io::Error::other)?)?;
+    std::fs::rename(&tmp, dir.join(format!("{stem}.json")))
+}
+
 fn rand_suffix() -> u16 {
     (current_time_ms() % 9000 + 1000) as u16
 }
@@ -416,6 +507,31 @@ mod history_tests {
         let after = engine.recent_history("studio-b", HISTORY_TURNS_FOR_PROMPT);
         assert!(after.iter().any(|l| l == "kuzub: first thing said"),
                 "the turn is recorded after the fact: {after:?}");
+    }
+
+    /// A room survives a restart: a second engine on the same folder reads back
+    /// what the first one said, and `/clear` is kept too.
+    #[test]
+    fn a_kept_room_reads_back_after_a_restart() {
+        let dir = std::env::temp_dir().join(format!("apk-yo-history-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        {
+            let engine = YoChatEngine::with_store(dir.clone());
+            engine.process_message("studio/a", "kuzub", "the booth is warm");
+        }
+        let again = YoChatEngine::with_store(dir.clone());
+        let history = again.recent_history("studio/a", HISTORY_TURNS_FOR_PROMPT);
+        assert_eq!(history.first().map(String::as_str), Some("kuzub: the booth is warm"), "{history:?}");
+        assert!(history.iter().any(|l| l.starts_with("YO: ")), "{history:?}");
+
+        again.process_message("studio/a", "kuzub", "/clear");
+        let cleared = YoChatEngine::with_store(dir.clone());
+        assert!(
+            !cleared.recent_history("studio/a", 100).iter().any(|l| l.contains("the booth is warm")),
+            "a cleared room came back"
+        );
+        assert_eq!(room_from_file_stem(&room_file_stem("studio/a")).as_deref(), Some("studio/a"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The cap is five, and a longer room is cut to it — newest turns kept.

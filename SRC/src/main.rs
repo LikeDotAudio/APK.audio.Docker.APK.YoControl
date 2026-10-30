@@ -256,7 +256,8 @@ async fn main() -> Result<()> {
         dev.insert("MQTT Broker".to_string(), "Top-Level Data Bus Broker".to_string());
     }
 
-    let chat_engine = YoChatEngine::new();
+    // Kept in $APK_YO_HISTORY_DIR (the compose file mounts a volume there).
+    let chat_engine = YoChatEngine::from_environment();
     let voice_hub = VoiceSynthPluginHub::new();
 
     // Broadcast channel for local WS device-to-device room streaming

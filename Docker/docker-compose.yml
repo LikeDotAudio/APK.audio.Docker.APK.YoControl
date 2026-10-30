@@ -28,10 +28,16 @@ services:
       # SRC/100_outputs, declared in contracts/src/topics/tree.ts (yo*).
       # LOGGER STORAGE: this container's folder on the bench-wide log volume.
       - APKAUDIO_LOG_DIR=/logs/apk-yo
+      # CHAT HISTORY, one file per room, read back at start: a restart no
+      # longer forgets every room (LOOSE-control-yocontrol-apkyo-is-not).
+      - APK_YO_HISTORY_DIR=/state/history
     volumes:
       - type: volume
         source: apk-audio-logs
         target: /logs
+      - type: volume
+        source: apk-yo-state
+        target: /state
     network_mode: host
 
 # LOGGER STORAGE — owned by DATABSE:volume:Log STORAGE, which must be up first.
@@ -39,3 +45,6 @@ volumes:
   apk-audio-logs:
     name: apk-audio-logs
     external: true
+  # apk-yo's own: the room transcripts. Created by compose on first up.
+  apk-yo-state:
+    name: apk-yo-state
