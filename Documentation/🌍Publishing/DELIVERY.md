@@ -23,4 +23,4 @@ A bus check by hand: run `apk-yo` against a private `mosquitto` on a spare port 
 
 - No CI workflow; nothing builds the image or runs the tests on push.
 - DockTor's description of `apk-yo` (`PODS/POD.manager/MANAGER.Docktor/K8/purpose.sh`) still names port 8080.
-- Bringing the stack up, pushing the submodule and bumping the root pointer (`.apk.scripts/deploy_all.py`) are by hand.
+- Bringing the stack up (`PODS/POD.manager/MANAGER.Docktor/K8/up-stack.sh CONTROL.YoControl` — a DockTor stack because the compose file carries `name: apk-audio`), pushing the submodule and bumping the root pointer (`.apk.scripts/deploy_all.py`) are by hand.

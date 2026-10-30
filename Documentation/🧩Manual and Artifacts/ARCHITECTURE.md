@@ -2,7 +2,7 @@
 
 ## Use it
 
-- Run: `docker compose -f PODS/POD.THIN/CONTROL.YoControl/Docker/docker-compose.yml up -d --build`
+- Run: `PODS/POD.manager/MANAGER.Docktor/K8/up-stack.sh CONTROL.YoControl` (or `docker compose -f PODS/POD.THIN/CONTROL.YoControl/Docker/docker-compose.yml up -d --build`); the compose file's `name: apk-audio` is what makes it a DockTor stack
   (host network; needs a broker at `MQTT_HOST:MQTT_PORT`). Or `cargo run` in `SRC/`.
 - Talk to it: a WebSocket on `ws://<host>:8150` (`{"room","sender","message"}`), a line on
   `APK.audio/Gui/Chat/Message`, or on `APK.audio/Yo/chat/input/<room>`. Slash commands: `/yo /ping /say /time

@@ -1,4 +1,10 @@
 # NO `version:` KEY: compose v2 ignores it and warns it is obsolete on every up.
+# `name:` IS WHAT MAKES THIS A STACK. DockTor's stacks.sh counts only compose
+# files with a top-level name, so without it apk-yo was in no stack: nothing
+# ever started it, up-stack.sh could not name it, and smoke.py read the
+# container as absent (CONTAINER-apk-yo). One project with the web tier.
+name: apk-audio
+
 services:
   apk-yo:
     build:
