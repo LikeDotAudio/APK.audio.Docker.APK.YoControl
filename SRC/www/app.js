@@ -1,5 +1,5 @@
 let ws;
-const wsUrl = `ws://${location.hostname || 'localhost'}:${location.port || '8080'}`;
+const wsUrl = `ws://${location.hostname || 'localhost'}:${location.port || '8150'}`;
 
 function connect() {
     ws = new WebSocket(wsUrl);
@@ -122,7 +122,7 @@ function updateMicBadge(state, customError) {
         badge.innerText = '🔴 Mic Status: Denied / Blocked';
         help.className = 'mic-perm-help error';
         help.innerHTML = `⚠️ <b>Microphone Access Blocked</b><br>` +
-            `1. Click the lock icon 🔒 or site controls in your address bar (e.g. <code>http://localhost:8080</code>).<br>` +
+            `1. Click the lock icon 🔒 or site controls in your address bar (e.g. <code>http://localhost:8150</code>).<br>` +
             `2. Toggle Microphone to <b>Allow</b>.<br>` +
             `3. Click the <b>🔄 Re-Request Mic Permission</b> button above.`;
     } else if (state === 'not_found') {

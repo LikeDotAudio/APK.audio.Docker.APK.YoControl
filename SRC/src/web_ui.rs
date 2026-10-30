@@ -1,6 +1,6 @@
 //! Web Testing, Logging, and Debug Dashboard for APK:Yo.
 //!
-//! Serves the interactive HTML5/CSS3/JavaScript SPA over HTTP (http://localhost:8080/)
+//! Serves the interactive HTML5/CSS3/JavaScript SPA over HTTP (http://localhost:8150/)
 //! enabling real-time chat testing, voice STT/TTS debugging, stage pipeline inspection,
 //! and live MQTT/WebSocket event logging inside Docker.
 

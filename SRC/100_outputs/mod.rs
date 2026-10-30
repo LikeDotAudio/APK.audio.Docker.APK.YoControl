@@ -24,6 +24,13 @@ pub const ANNOUNCE_TOPIC: &str = "APK.audio/Yo/announce";
 pub const ALARM_TOPIC: &str = "APK.audio/Yo/alarm";
 /// System status topic
 pub const STATUS_TOPIC: &str = "APK.audio/Yo/status";
+/// The ECHO broadcast, when a chat line asks Yo to echo the bench.
+pub const ECHO_TOPIC: &str = "APK.audio/Yo/echo";
+/// YO's own standing SOS call, retained until a person stands it down in the
+/// Chat window (an empty retained payload), exactly like any other caller's.
+pub const SOS_YO_TOPIC: &str = "APK.audio/Gui/Chat/SOS/YO_BIG_ALARM";
+/// The token of YO's module mailbox, `System/Protocols/yo/incoming/{state,detail}`.
+pub const MODULE: &str = "yo";
 
 /// Standard payload structure for Global Chat message publication
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,6 +152,28 @@ fn current_time_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every Yo/ topic here is the one `apkaudio_contracts::topics` spells.
+    #[test]
+    fn output_topics_are_the_contracts_yo_family() {
+        use apkaudio_contracts::topics;
+        assert_eq!(SPEECH_SAY_TOPIC, topics::yo_speech("say").unwrap());
+        assert_eq!(SPEECH_AUDIO_TOPIC, topics::yo_speech("audio").unwrap());
+        assert_eq!(ANNOUNCE_TOPIC, topics::yo_announce());
+        assert_eq!(ALARM_TOPIC, topics::yo_alarm());
+        assert_eq!(STATUS_TOPIC, topics::yo_status());
+        assert_eq!(ECHO_TOPIC, topics::yo_echo());
+        assert_eq!(GLOBAL_CHAT_TOPIC, crate::user_interface_input::GLOBAL_CHAT_TOPIC);
+        assert_eq!(PRESENCE_PREFIX, crate::user_interface_input::PRESENCE_PREFIX);
+        assert!(SOS_YO_TOPIC.starts_with(crate::user_interface_input::SOS_PREFIX));
+    }
+
+    #[test]
+    fn the_module_mailbox_is_the_contracts() {
+        let (state, retain) = apkaudio_contracts::baremetal_io::module_incoming(MODULE, "state").unwrap();
+        assert_eq!(state, "APK.audio/System/Protocols/yo/incoming/state");
+        assert!(retain);
+    }
 
     #[test]
     fn format_global_chat_reply_produces_valid_json() {

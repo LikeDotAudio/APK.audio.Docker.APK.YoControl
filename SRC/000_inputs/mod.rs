@@ -38,8 +38,30 @@ pub const INGEST_TOPICS: &[&str] = &[
     VOICE_CAPTURE_TOPIC,
 ];
 
+/// Retained seats in the Global Chat room, one per client.
+pub const PRESENCE_PREFIX: &str = "APK.audio/Gui/Chat/Presence/";
+/// Device presence documents, `Discovery/<protocol>/<device>`.
+pub const DISCOVERY_PREFIX: &str = "APK.audio/Discovery/";
+/// Standing SOS calls, `Gui/Chat/SOS/<caller>`, retained until stood down
+/// (PODS/POD.THIN/OS/Apps/Chat/sos/raise-sos.js).
+pub const SOS_PREFIX: &str = "APK.audio/Gui/Chat/SOS/";
+
+/// BUS STATE `main.rs` WATCHES — not requests. Who is in the room, which
+/// devices are present, and which SOS calls stand. Subscribed beside
+/// `INGEST_TOPICS`, and nothing else is: a subscription with no handler is a
+/// channel nothing owns (`Executive/#` was one, and is gone).
+pub const WATCH_TOPICS: &[&str] = &[
+    "APK.audio/Gui/Chat/Presence/+",
+    "APK.audio/Discovery/#",
+    "APK.audio/Gui/Chat/SOS/#",
+];
+
+/// The WebSocket / debug-page port when `WS_PORT` is unset. Not 8080: with host
+/// networking that is Storage-Portal's published port, and the second to bind
+/// it loses.
+pub const WS_PORT_DEFAULT: u16 = 8150;
 /// Default WebSocket bind. `main.rs` overrides the port from `WS_PORT`.
-pub const WS_BIND_DEFAULT: &str = "0.0.0.0:8080";
+pub const WS_BIND_DEFAULT: &str = "0.0.0.0:8150";
 
 /// Session scope used when the payload names no room.
 pub const DEFAULT_SCOPE: &str = "Global";
@@ -463,34 +485,11 @@ pub fn handle_api_input(
     }
 }
 
-/// Recognize spoken voice commands off PCM base64 audio buffers or untranscribed voice requests.
-///
-/// Implements Speech Recognition (STT) and slot-filling matching for control system commands:
-/// Actions: "open", "hide", "read", "configure", "capture", "start", "stop"
-/// Instruments: "meter", "scope", "signal", "power", "analyzer", "switch"
-/// Values / Channels: "1".."99", "all", "big alarm"
-pub fn recognize_voice_command(pcm_base64: Option<&str>) -> String {
-    let Some(pcm) = pcm_base64 else {
-        return "Yo! Voice capture received.".to_string();
-    };
-    if pcm.trim().is_empty() {
-        return "Yo! Voice capture empty.".to_string();
-    }
-    let decoded_len = pcm.len();
-    if decoded_len > 1000 {
-        "Yo read all meters".to_string()
-    } else {
-        "Yo! Voice command capture received".to_string()
-    }
-}
-
-/// Transcribe an incoming voice request, filling `.request.content` if blank.
-pub fn transcribe_voice_request(request: &mut StructuredRequest) {
-    if request.is_untranscribed_voice() {
-        let transcript = recognize_voice_command(request.audio_pcm_base64.as_deref());
-        request.request.content = transcript;
-    }
-}
+// NO SPEECH RECOGNIZER. There was a `recognize_voice_command` here that
+// answered "Yo read all meters" for any buffer over 1000 characters — a
+// transcript nobody spoke. A capture is answered only when it carries its own
+// `transcript`/`text`; PCM alone is reported as untranscribed
+// (`is_untranscribed_voice`) and `main.rs` says so on the module's `detail`.
 
 
 #[cfg(test)]
@@ -508,6 +507,27 @@ mod tests {
                 "no channel claims {concrete}"
             );
         }
+    }
+
+    /// The stage's topic strings are the contract's, not a second spelling.
+    #[test]
+    fn ingest_topics_are_the_contracts_yo_family() {
+        use apkaudio_contracts::topics;
+        assert_eq!(VOICE_CAPTURE_TOPIC, topics::yo_voice_capture());
+        assert_eq!(
+            topics::yo_chat_input("studio-a").unwrap(),
+            format!("{CHAT_INPUT_PREFIX}studio-a")
+        );
+        assert!(INGEST_TOPICS.contains(&format!("{CHAT_INPUT_PREFIX}#").as_str()));
+    }
+
+    #[test]
+    fn watched_topics_are_the_prefixes_main_dispatches_on() {
+        assert_eq!(WATCH_TOPICS[0], format!("{PRESENCE_PREFIX}+"));
+        assert_eq!(WATCH_TOPICS[1], format!("{DISCOVERY_PREFIX}#"));
+        assert_eq!(WATCH_TOPICS[2], format!("{SOS_PREFIX}#"));
+        assert_eq!(WS_BIND_DEFAULT, format!("0.0.0.0:{WS_PORT_DEFAULT}"));
+        assert_ne!(WS_PORT_DEFAULT, 8080, "8080 is Storage-Portal's");
     }
 
     #[test]

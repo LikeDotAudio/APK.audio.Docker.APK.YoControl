@@ -43,7 +43,7 @@ The `000_inputs` stage (`SRC/000_inputs/mod.rs`) acts as the ingestion boundary.
 
 ### 2.1 Input Modalities
 1. **Chat Ingestion (Text)**:
-   - **WebSocket Server (`ws://0.0.0.0:8080`)**: Accepts JSON text frames (`{"room":"studio-a","sender":"SPOG-1","message":"Yo!"}`) or raw string frames from touch panels and WebPortal interfaces.
+   - **WebSocket Server (`ws://0.0.0.0:8150`)**: Accepts JSON text frames (`{"room":"studio-a","sender":"SPOG-1","message":"Yo!"}`) or raw string frames from touch panels and WebPortal interfaces.
    - **MQTT Data Bus**: Subscribes to `APK.audio/Gui/Chat/Message` and per-room topics `APK.audio/Yo/chat/input/#`.
 2. **Voice Capture (Audio) — carried, not transcribed**:
    - **Voice Capture Topic**: Subscribes to `APK.audio/Yo/voice/capture`.
@@ -88,7 +88,7 @@ The `100_outputs` stage (managed by `src/main.rs`, `src/chat_engine.rs`, and `sr
 ### 4.1 Dual Output Surfaces
 
 #### 1. Text Outputs (`100_Outputs_Text`)
-- **WebSocket Broadcast**: Pushes JSON chat objects to all active WebSocket clients connected on `ws://0.0.0.0:8080`.
+- **WebSocket Broadcast**: Pushes JSON chat objects to all active WebSocket clients connected on `ws://0.0.0.0:8150`.
 - **Global Chat MQTT Topic**: Publishes response payloads to `APK.audio/Gui/Chat/Message`.
 
 #### 2. Audio Outputs / Voice Synthesis TTS (`100_Outputs_Audio`)

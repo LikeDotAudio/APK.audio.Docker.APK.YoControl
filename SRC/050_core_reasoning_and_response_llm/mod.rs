@@ -77,7 +77,7 @@ pub struct GenerationContext {
 pub enum DispatchChannel {
     /// MQTT Global Chat room.
     GlobalChat,
-    /// The local `ws://0.0.0.0:8080` broadcast channel — no topic.
+    /// The local `ws://0.0.0.0:8150` broadcast channel — no topic.
     WebSocket,
     /// Voice Synth TTS engines.
     VoiceSynth,

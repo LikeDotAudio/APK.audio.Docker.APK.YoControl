@@ -1,52 +1,67 @@
 # Contract Bindings — `APK:Yo`
 
-What `apk-yo` actually puts on and takes off the bus, measured against
-`SRC/src/main.rs`, and where that departs from the system-wide contract.
+What `apk-yo` puts on and takes off the bus, measured against `SRC/src/main.rs`,
+and where that departs from the system-wide contract.
 
 ---
 
-## The contract it does not follow
+## The module mailbox
 
-The APK.audio contracts (`PODS/POD.THICK/NODE.BareMetal/SRC/contracts`) give every
-module a mailbox:
+The APK.audio contracts (`contracts/rust`, `apkaudio_contracts::baremetal_io`) give
+every module a mailbox:
 
 ```text
 APK.audio/System/Protocols/<module>/incoming/{state,detail,…}   module → bus, conclusions retained
 APK.audio/System/Protocols/<module>/outgoing/{command,…}        bus → module
 ```
 
-**`apk-yo` has no mailbox.** It publishes nothing under `System/Protocols/`, sets
-no last will, does not link `apkaudio-contracts`, and answers no
-`outgoing/selftest_run`. Its liveness is `APK.audio/Yo/status`, unretained, every
-10 s — so a dead YO is "no status for a while", not a retained `unavailable`.
+`apk-yo` keeps the incoming half under the token `yo` (`outputs_100::MODULE`):
 
-## What it does use
+| Topic | Retained | What |
+|---|---|---|
+| `APK.audio/System/Protocols/yo/incoming/state` | yes | `listening` on every connect; the Last Will is `unavailable` |
+| `APK.audio/System/Protocols/yo/incoming/detail` | yes | the WebSocket port and chat topics; or why a voice capture went unanswered |
 
-| Topic | Dir | Retained | Source |
+It answers no `outgoing/*` leaf (no `selftest_run`, no `api_get`) and publishes no
+`incoming/api` description: it is not on `apk-plugin-runner`.
+
+## Chat, speech and alarm topics
+
+| Topic | Dir | Retained | Constant |
 |---|---|---|---|
-| `APK.audio/Gui/Chat/Message` | in/out | no | Global Chat |
-| `APK.audio/Gui/Chat/Presence/+` | in | — | seats |
-| `APK.audio/Gui/Chat/Presence/{MQTT_CLIENT_ID}` | out | yes | YO's seat |
-| `APK.audio/Gui/Chat/SOS/#` | in | — | sounds the siren |
-| `APK.audio/Gui/Chat/SOS/YO_BIG_ALARM` | out | yes | YO's SOS |
-| `APK.audio/Discovery/#` | in | — | devices for `/status` |
-| `APK.audio/Yo/voice/capture` | in | — | voice buffer (not transcribed) |
-| `APK.audio/Yo/chat/input/#`, `APK.audio/Executive/#` | in | — | subscribed, no handler |
-| `APK.audio/Yo/speech/say`, `APK.audio/Yo/announce` | out | no | speech text |
-| `APK.audio/Yo/speech/audio` | out | no | base64 WAV |
-| `APK.audio/Yo/alarm` | out | yes | siren buffer |
-| `APK.audio/Yo/echo` | out | no | `CMD_BUS_YO_ECHO` |
-| `APK.audio/Yo/status` | out | no | heartbeat |
+| `APK.audio/Gui/Chat/Message` | in/out | no | `GLOBAL_CHAT_TOPIC` |
+| `APK.audio/Yo/chat/input/<room>` | in | — | `CHAT_INPUT_PREFIX` (`INGEST_TOPICS`) |
+| `APK.audio/Yo/voice/capture` | in | — | `VOICE_CAPTURE_TOPIC` (`INGEST_TOPICS`) |
+| `APK.audio/Gui/Chat/Presence/+` | in | — | `WATCH_TOPICS` |
+| `APK.audio/Discovery/#` | in | — | `WATCH_TOPICS` |
+| `APK.audio/Gui/Chat/SOS/#` | in | — | `WATCH_TOPICS` |
+| `APK.audio/Gui/Chat/Presence/{MQTT_CLIENT_ID}` | out | yes | `PRESENCE_PREFIX` |
+| `APK.audio/Gui/Chat/SOS/YO_BIG_ALARM` | out | yes | `SOS_YO_TOPIC` |
+| `APK.audio/Yo/speech/say`, `APK.audio/Yo/announce` | out | no | `SPEECH_SAY_TOPIC`, `ANNOUNCE_TOPIC` |
+| `APK.audio/Yo/speech/audio` | out | no | `SPEECH_AUDIO_TOPIC` |
+| `APK.audio/Yo/alarm` | out | yes | `ALARM_TOPIC` |
+| `APK.audio/Yo/echo` | out | no | `ECHO_TOPIC` |
+| `APK.audio/Yo/status` | out | no | `STATUS_TOPIC` |
 
 The `yo*` families (`yoSpeech`, `yoAlarm`, `yoStatus`, `yoAnnounce`, `yoEcho`,
-`yoChatInput`, `yoVoiceCapture`) are declared in the contracts' `topics/tree.ts`.
-In this crate the same strings are constants in `SRC/000_inputs/mod.rs` and
-`SRC/100_outputs/mod.rs`, and again as literals in `SRC/src/main.rs`, which is
-what actually subscribes and publishes.
+`yoChatInput`, `yoVoiceCapture`) are declared in the contracts' `topics/tree.ts`
+and `contracts/rust/src/topics.rs` (`yo_*`). The constants above live in
+`SRC/000_inputs/mod.rs` and `SRC/100_outputs/mod.rs`, and the tests
+`ingest_topics_are_the_contracts_yo_family` and
+`output_topics_are_the_contracts_yo_family` hold each one to the contract.
+`src/main.rs` subscribes against `INGEST_TOPICS` and `WATCH_TOPICS` on every
+(re)connect and spells no topic of its own.
 
 ## Retain
 
-Retained: YO's presence seat, `Yo/alarm`, and `Gui/Chat/SOS/YO_BIG_ALARM`.
-Nothing clears the last two, and YO subscribes to `Gui/Chat/SOS/#`, so its own
-retained SOS is delivered back to it on every (re)subscribe and sounds the siren
-again.
+Retained: the mailbox, YO's presence seat, `Yo/alarm`, and
+`Gui/Chat/SOS/YO_BIG_ALARM`.
+
+- **An SOS is a standing call** (`PODS/POD.THIN/OS/Apps/Chat/sos/raise-sos.js`):
+  it stays until a person stands it down with an empty retained payload. YO does
+  not clear its own call by itself.
+- **A retained SOS delivered on subscribe is not re-sounded.** Only a call that
+  arrives live (`retain` flag clear) and is new sounds the siren; YO's own call
+  was sounded by the turn that raised it.
+- **`Yo/alarm` is cleared when the last standing call is stood down.** The sound
+  host also plays a buffer only while its `timestamp_ms` is fresh.

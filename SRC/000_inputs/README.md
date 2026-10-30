@@ -17,13 +17,18 @@ the topic is gone and a voice request is routed differently from a typed one.
 | Channel | Arrives on | Carries |
 |---|---|---|
 | `bus` | `APK.audio/Yo/chat/input/#`, `APK.audio/Gui/Chat/Message` | text |
-| `web_socket` | a text frame on `ws://0.0.0.0:8080` | text |
+| `web_socket` | a text frame on `ws://0.0.0.0:8150` | text |
 | `voice` | `APK.audio/Yo/voice/capture` | base64 PCM, no text |
 | `api` | an HTTP/API post | text and file arrays |
 
-`INGEST_TOPICS` in both `mod.rs` and `handler.py` is the list of MQTT topics this
-stage collects from. A topic that is ingested but not named there is a channel
-nothing owns.
+`INGEST_TOPICS` in `mod.rs` is the list of MQTT topics this stage collects from,
+and `src/main.rs` subscribes against it (and against `WATCH_TOPICS`: presence,
+discovery, SOS — bus state, not requests). A topic that is ingested but not named
+there is a channel nothing owns. The constants are tested against
+`apkaudio_contracts::topics`.
+
+There is no speech recognizer. A `voice` capture is answered only when it carries
+its own `transcript` / `text`; PCM alone is reported as untranscribed.
 
 ## The three payload spellings
 
@@ -47,8 +52,7 @@ fault on a text channel: the raw string becomes the content.
 and 6 take `&UserRequest` by that name and one of them builds it with a struct
 literal, so a field added to the core type breaks a module this stage does not
 own. The wrapper serializes flat via `#[serde(flatten)]`, so the object on the
-wire is one level deep and `02_Preprocessing_and_NLP/handler.py` keeps reading
-`request_object["content"]`.
+wire is one level deep and `content` is read at the top.
 
 ```json
 {
@@ -68,11 +72,7 @@ frame deserves a reply: `unknown_topic`, `empty_payload`, `no_content`.
 ## Verifying
 
 ```bash
-# The Python side, which mirrors the Rust case for case
-python3 "01_User_Interface_and_Input_Collection/handler.py"
-
-# The Rust side, once the sibling stages compile
-cargo test --offline user_interface_input
+cargo test --offline user_interface_input   # from SRC/
 ```
 
 The two implementations are held to emitting the same object for the same

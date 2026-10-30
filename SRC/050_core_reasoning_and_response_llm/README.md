@@ -40,7 +40,7 @@ answer can be read back against the prompt that produced it.
 | `web_socket` | *(none)* | the same chat object |
 | `voice_synth` | `APK.audio/Yo/speech/say` | `speaker`/`text`/`is_alert`/`voice`/`pitch`/`rate`/`timestamp_ms` |
 
-`web_socket` carries no topic because `ws://0.0.0.0:8080` is a broadcast channel
+`web_socket` carries no topic because `ws://0.0.0.0:8150` is a broadcast channel
 with nothing to publish on — the field is `Option`/`None`, not a placeholder string.
 
 ## What this stage does NOT own

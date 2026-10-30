@@ -128,7 +128,7 @@ The legacy VB code established core patterns that have been refactored into the 
 ```
 
 ### 4.1 Stage Mapping
-1. **`000_inputs` (User Interface & Input Collection)**: Replaces local WinForms `reco_SpeechRecognized` with WebSocket text/audio packet ingestion on port `8080` and `APK.audio/Yo/voice/capture` PCM buffers.
+1. **`000_inputs` (User Interface & Input Collection)**: Replaces local WinForms `reco_SpeechRecognized` with WebSocket text/audio packet ingestion on port `8150` and `APK.audio/Yo/voice/capture` PCM buffers.
 2. **`010_preprocessing_and_nlp`**: Replaces hardcoded SRGS grammar rules (`WindowActionsRule`, `InstrumentsRule`, etc.) with modular regex and NLP fixtures (`nlp_fixtures.json`).
 3. **`020_context` & `030_orchestration`**: Replaces static `Select Case` branches with context assembly and intent orchestration (`mod.rs`).
 4. **`040_tools` & `050_response`**: Declares the tool whitelist and produces the text reply (a deterministic placeholder; no tool publication reaches hardware yet).

@@ -7,9 +7,9 @@ over WebSocket; GUI seats talk to it through `APK.audio/Gui/Chat/Message`.
 
 | | |
 |---|---|
-| **Recipe** | `Docker/Dockerfile` (multi-stage, `rust:1.94-bookworm` → `debian:bookworm-slim`, `cargo build --release --locked`) and `Docker/docker-compose.yml` — service `apk-yo`, container `apk-yo`, `network_mode: host`, `restart: unless-stopped`, logs on the external `apk-audio-logs` volume |
-| **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.audio.Docker.APK.YoControl.git) — crate `apk-yo`, edition 2024, its own `Cargo.lock`; not a member of any workspace |
-| **Serves** | one TCP port, `WS_PORT` (default **8080**): a WebSocket upgrade is a chat client; a plain `GET` / `HEAD` gets the debug page (`/`, `/style.css`, `/app.js` from `SRC/www/`, compiled in by `SRC/src/web_ui.rs`) |
+| **Recipe** | `Docker/Dockerfile` (multi-stage, `rust:1.94-bookworm` → `debian:bookworm-slim`, `cargo build --release --locked`, context = the monorepo root so `contracts/rust` resolves) and `Docker/docker-compose.yml` — service `apk-yo`, container `apk-yo`, `network_mode: host`, `restart: unless-stopped`, logs on the external `apk-audio-logs` volume |
+| **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.audio.Docker.APK.YoControl.git) — crate `apk-yo`, edition 2024, its own `Cargo.lock`; not a member of any workspace; depends on `apkaudio-contracts` (`contracts/rust`) by path |
+| **Serves** | one TCP port, `WS_PORT` (default **8150** — not 8080, which is Storage-Portal's on the same host): a WebSocket upgrade is a chat client; a plain `GET` / `HEAD` gets the debug page (`/`, `/style.css`, `/app.js` from `SRC/www/`, compiled in by `SRC/src/web_ui.rs`) |
 | **Talks to** | the broker (`MQTT_HOST` / `MQTT_PORT`, default `127.0.0.1:1883`; client id `MQTT_CLIENT_ID`) |
 | **Config** | environment only: `MQTT_HOST`, `MQTT_PORT`, `WS_PORT`, `MQTT_CLIENT_ID`, `RUST_LOG`. Nothing reads `SRC/config.ini`; it describes the agent for a reader |
 | **Docs** | `Documentation/000_INPUT_100_OUTPUT_RUST_ARCHITECTURE.md` (the pipeline), `Documentation/CONTRACTS.md` (the topics), `Documentation/YO-CONTROL-TALKBACK-AUDIT.md` (the VB.NET prototype it descends from); each stage folder in `SRC/` has its own `README.md` |
@@ -20,11 +20,11 @@ over WebSocket; GUI seats talk to it through `APK.audio/Gui/Chat/Message`.
 docker compose -f PODS/POD.THIN/CONTROL.YoControl/Docker/docker-compose.yml up -d --build
 
 cd PODS/POD.THIN/CONTROL.YoControl/SRC
-cargo test        # 72 tests, no broker needed
+cargo test        # 76 tests, no broker needed
 cargo run         # needs a broker at MQTT_HOST:MQTT_PORT; binds WS_PORT
 ```
 
-Connect a client to `ws://<host>:8080` and send:
+Connect a client to `ws://<host>:8150` and send:
 
 ```json
 { "room": "studio-a", "sender": "TouchPanel-1", "message": "Yo! Setting master gain to +3dB" }
@@ -54,28 +54,32 @@ Slash commands are answered by `SRC/src/chat_engine.rs`: `/yo`, `/ping`, `/say`,
 | `APK.audio/Gui/Chat/Message` | in + out | no | the Global Chat; YO answers here |
 | `APK.audio/Gui/Chat/Presence/+` | in | — | who is seated |
 | `APK.audio/Gui/Chat/Presence/{MQTT_CLIENT_ID}` | out | retained | YO's own seat |
-| `APK.audio/Gui/Chat/SOS/#` | in | — | any SOS sounds the siren |
-| `APK.audio/Gui/Chat/SOS/YO_BIG_ALARM` | out | retained | the SOS YO raises |
-| `APK.audio/Discovery/#` | in | — | remembered as connected devices for `/status` |
-| `APK.audio/Yo/voice/capture` | in | — | a voice buffer — acknowledged, not transcribed (below) |
-| `APK.audio/Yo/chat/input/#`, `APK.audio/Executive/#` | in | — | subscribed; no handler acts on them |
+| `APK.audio/Gui/Chat/SOS/#` | in | — | a call raised live sounds the siren once; a retained one (already standing when YO subscribed) does not; when the last call is stood down `Yo/alarm` is cleared |
+| `APK.audio/Gui/Chat/SOS/YO_BIG_ALARM` | out | retained | the SOS YO raises on `CMD_BIG_ALARM`, in the Chat window's shape; it stands until a person stands it down |
+| `APK.audio/Discovery/#` | in | — | remembered as connected devices for the echo; an empty payload forgets one |
+| `APK.audio/Yo/voice/capture` | in | — | answered when it carries a `transcript`/`text`; PCM alone is not answered (below) |
+| `APK.audio/Yo/chat/input/<room>` | in | — | a chat line in `<room>`, answered like the Global Chat |
+| `APK.audio/System/Protocols/yo/incoming/state` | out | retained | `listening` on connect; Last Will `unavailable` |
+| `APK.audio/System/Protocols/yo/incoming/detail` | out | retained | the port and chat topics; or why a voice capture went unanswered |
 | `APK.audio/Yo/speech/say`, `APK.audio/Yo/announce` | out | no | text for a client-side speech engine |
 | `APK.audio/Yo/speech/audio` | out | no | base64 WAV from the voice hub |
 | `APK.audio/Yo/alarm` | out | retained | the siren buffer |
 | `APK.audio/Yo/echo` | out | no | `CMD_BUS_YO_ECHO` |
 | `APK.audio/Yo/status` | out | no | every 10 s: agent, role, `ONLINE`, port, client count, uptime |
 
-The topic values are declared as constants in `SRC/000_inputs/mod.rs` and `SRC/100_outputs/mod.rs`
-(and as the `yo*` families in the contracts' `topics/tree.ts`), but `src/main.rs` subscribes and
-publishes with its own string literals.
+Every topic is a constant in `SRC/000_inputs/mod.rs` (`INGEST_TOPICS`, `WATCH_TOPICS`) or
+`SRC/100_outputs/mod.rs`, each tested against `apkaudio_contracts::topics`; `src/main.rs` subscribes
+against those two lists on every (re)connect and publishes with those constants only.
 
 ## What is not there
 
-- **No speech-to-text.** A buffer on `Yo/voice/capture` is answered as the fixed sentence
-  "Voice command capture received"; its PCM is carried by stage 1 and read by nothing.
+- **No speech-to-text.** A buffer on `Yo/voice/capture` with no `transcript`/`text` is not answered;
+  `incoming/detail` says why. (A fake recognizer that answered "Yo read all meters" for any long buffer
+  was removed.)
 - **No speech synthesis.** `ToneWavSynthesizer` (`SRC/src/voice_hub.rs`) renders a warbling tone whose
   length follows the text; spoken words come from whichever client renders `Yo/speech/say`.
-- **No LLM** (above), and **no hardware control**: stage 5's publications are returned but not published.
+- **No LLM** (above). Stage 5's publications are now published (`publish_all`), but no Stage 4 handler routes
+  to a Stage 5 tool yet — every default handler is a `CMD_*` id — so none is produced in practice.
 
 ## When something goes wrong
 
@@ -85,10 +89,11 @@ publishes with its own string literals.
 - An unknown tool is an error that reaches the user as one; a `CMD_*` step owned by the command dispatcher is
   skipped rather than refused, so the user is never told "unknown tool" while the siren is sounding
   (`040_tool_execution_and_integration`, PLAN-1059.01).
-- Failing to bind `WS_PORT` logs an error and ends the WebSocket task only: the process stays up on the bus with
-  no WebSocket and no debug page, and `restart: unless-stopped` does not fire. With host networking, 8080 is
-  also the port of other services on the node.
-- Subscribing fails the process at startup (`main` returns the error) and Docker restarts it.
+- Failing to bind `WS_PORT` ends the process with the reason (`main` binds before anything else), so
+  `restart: unless-stopped` acts on it.
+- A reconnect re-subscribes, restates `incoming/state` and the seat (`ConnAck` arm); the Last Will says
+  `unavailable` when the process dies.
+- A WAV over rumqttc's 10 KiB default used to kill the session; the packet ceiling is 4 MiB (`MAX_PACKET`).
 
 ## Philosophy
 
@@ -105,8 +110,13 @@ publishes with its own string literals.
 - **The build is the lock.** `--locked` with the committed `Cargo.lock`, and no dummy dependency-cache layer
   (`Docker/Dockerfile`).
 
-This app does not follow the bus mailbox contract (`…/System/Protocols/<module>/incoming|outgoing/…`): it
-publishes no `incoming/state`, has no last will, and keeps its own `APK.audio/Yo/…` tree — see `Documentation/CONTRACTS.md`.
+It keeps the module mailbox for its liveness (`System/Protocols/yo/incoming/{state,detail}`, Last Will
+`unavailable`) and its own declared `APK.audio/Yo/…` tree for chat and speech; it answers no `outgoing/*` —
+see `Documentation/CONTRACTS.md`.
+
+## Wiki
+
+Principles, architecture and delivery: [Documentation/README.md](Documentation/README.md).
 
 ## Plans
 

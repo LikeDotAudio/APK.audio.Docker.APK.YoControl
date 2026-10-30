@@ -30,12 +30,12 @@ pub use reasoning_llm_050 as core_reasoning_response_llm;
 pub mod outputs_100;
 
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use chat_engine::YoChatEngine;
 use futures_util::{SinkExt, StreamExt};
-use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
+use rumqttc::{AsyncClient, Event, LastWill, MqttOptions, Packet, QoS};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -45,32 +45,28 @@ use tokio::sync::broadcast;
 use tokio::time::sleep;
 use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use voice_hub::VoiceSynthPluginHub;
 
+// EVERY TOPIC IS A STAGE CONSTANT, and the stage tests hold each one to
+// `apkaudio_contracts::topics` (LOOSE-control-yocontrol-main). No literal below.
+use inputs_000::{
+    CHAT_INPUT_PREFIX, DISCOVERY_PREFIX, GLOBAL_CHAT_TOPIC, INGEST_TOPICS, PRESENCE_PREFIX, SOS_PREFIX,
+    VOICE_CAPTURE_TOPIC, WATCH_TOPICS, WS_PORT_DEFAULT,
+};
+use outputs_100::{
+    ALARM_TOPIC, ANNOUNCE_TOPIC, ECHO_TOPIC, MODULE, SOS_YO_TOPIC, SPEECH_AUDIO_TOPIC, SPEECH_SAY_TOPIC,
+    STATUS_TOPIC,
+};
 
-const GLOBAL_CHAT_TOPIC: &str = "APK.audio/Gui/Chat/Message";
-const GLOBAL_CHAT_PRESENCE_PREFIX: &str = "APK.audio/Gui/Chat/Presence/";
+/// How long the Big Alarm siren buffer runs.
+const SIREN_SECS: f32 = 5.0;
 
-/// User identity in Global Chat payload.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ChatFromIdentity {
-    pub id: String,
-    pub name: String,
-    pub service: Option<String>,
-    pub admin: Option<bool>,
-}
+/// The largest MQTT packet either way: a 5 s siren WAV, base64, with room over.
+const MAX_PACKET: usize = 4 * 1024 * 1024;
 
-/// Incoming Global Chat message object.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GlobalChatMessage {
-    pub kind: Option<String>,
-    #[serde(rename = "clientId")]
-    pub client_id: Option<String>,
-    pub from: Option<ChatFromIdentity>,
-    pub text: Option<String>,
-    pub at: Option<u64>,
-}
+// Chat payloads are read by Stage 1 (`inputs_000::normalize_from_topic`), which
+// knows every spelling of identity; there is no second parser here.
 
 /// Presence seat object.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,6 +99,123 @@ pub struct YoStatus {
     pub uptime_secs: u64,
 }
 
+/// The module mailbox, `System/Protocols/yo/incoming/{state,detail}` — retained,
+/// with `state` = `unavailable` as the Last Will, the word every reader of a
+/// module's state already renders for "gone".
+struct Mailbox {
+    state: String,
+    detail: String,
+}
+
+impl Mailbox {
+    fn new() -> Result<Self> {
+        let topic = |leaf| {
+            apkaudio_contracts::baremetal_io::module_incoming(MODULE, leaf)
+                .map(|(t, _)| t)
+                .map_err(|e| anyhow!("{MODULE}/incoming/{leaf}: {e:?}"))
+        };
+        Ok(Self { state: topic("state")?, detail: topic("detail")? })
+    }
+}
+
+/// Publish every bus payload a Stage 5 tool asked for. Until this ran, a tool's
+/// `publications` were built and dropped.
+async fn publish_all(client: &AsyncClient, publications: &[tool_execution_integration::MqttPublication]) {
+    for p in publications {
+        let qos = match p.qos {
+            0 => QoS::AtMostOnce,
+            2 => QoS::ExactlyOnce,
+            _ => QoS::AtLeastOnce,
+        };
+        if let Err(e) = client.publish(&p.topic, qos, p.retain, p.payload.to_string()).await {
+            warn!("tool publication to '{}' not queued: {e}", p.topic);
+        }
+    }
+}
+
+/// Sound the Big Alarm: the siren WAV retained on `Yo/alarm` (the sound host
+/// plays it only while fresh) and once, live, on `Yo/speech/audio`.
+async fn sound_siren(client: &AsyncClient, voice_hub: &VoiceSynthPluginHub) {
+    if let Ok(siren_buf) = voice_hub.generate_big_alarm_siren(SIREN_SECS) {
+        if let Ok(siren_json) = serde_json::to_string(&siren_buf) {
+            let _ = client.publish(ALARM_TOPIC, QoS::AtLeastOnce, true, siren_json.clone()).await;
+            let _ = client.publish(SPEECH_AUDIO_TOPIC, QoS::AtLeastOnce, false, siren_json).await;
+        }
+    }
+}
+
+/// Answer one chat line from `sender` in `room`, whichever door it came in by
+/// (the Global Chat topic or `Yo/chat/input/<room>`), on the bus and to every
+/// WebSocket client.
+async fn answer(
+    client: &AsyncClient,
+    engine: &YoChatEngine,
+    voice_hub: &VoiceSynthPluginHub,
+    ws_tx: &broadcast::Sender<String>,
+    devices: &Arc<Mutex<HashMap<String, String>>>,
+    room: &str,
+    sender: &str,
+    text: &str,
+) {
+    info!("chat from '{sender}' in '{room}': {text}");
+    let (_user_msg, reply) = engine.process_message(room, sender, text);
+    publish_all(client, &reply.publications).await;
+
+    let service = match reply.command_action.as_deref() {
+        Some("CMD_BIG_ALARM") => {
+            info!("🚨 YO BIG ALARM ACTIVATED BY '{sender}'");
+            sound_siren(client, voice_hub).await;
+            // YO's own standing call, in the shape the Chat window draws
+            // (OS/Apps/Chat/sos/raise-sos.js). It stands until a person stands
+            // it down there; YO does not clear a call for help by itself.
+            let sos = serde_json::json!({
+                "callerId": "YO_BIG_ALARM",
+                "id": "YO",
+                "name": "YO",
+                "service": "Big Alarm",
+                "admin": true,
+                "caller": sender,
+                "level": "BIG_ALARM",
+                "text": format!("Big Alarm raised by {sender}"),
+                "at": current_time_ms()
+            });
+            let _ = client.publish(SOS_YO_TOPIC, QoS::AtLeastOnce, true, sos.to_string()).await;
+            "Big Alarm"
+        }
+        Some("CMD_BUS_YO_ECHO") => {
+            let snapshot: Vec<String> = devices.lock().unwrap().values().cloned().collect();
+            let echo = serde_json::json!({ "action": "ECHO", "trigger": "YO", "sender": sender, "at": current_time_ms() });
+            let _ = client.publish(ECHO_TOPIC, QoS::AtLeastOnce, false, echo.to_string()).await;
+            let lines: Vec<String> = snapshot.iter().map(|d| format!("YO - {d} is connected")).collect();
+            let text = format!("Yo {sender}!\n{}", lines.join("\n"));
+            let reply_str = outputs_100::format_global_chat_reply(&text, "Chat Agent", current_time_ms());
+            let _ = ws_tx.send(reply_str.clone());
+            let _ = client.publish(GLOBAL_CHAT_TOPIC, QoS::AtLeastOnce, false, reply_str).await;
+            return;
+        }
+        _ => {
+            if let Ok(audio_buf) = voice_hub.synthesize_speech(&reply.reply) {
+                if let Ok(audio_json) = serde_json::to_string(&audio_buf) {
+                    let _ = client.publish(SPEECH_AUDIO_TOPIC, QoS::AtLeastOnce, false, audio_json).await;
+                }
+            }
+            let speech = serde_json::to_string(&chat_engine::YoSpeechPayload::new(
+                "YO",
+                &reply.reply,
+                reply.is_alert,
+                current_time_ms(),
+            ))
+            .unwrap_or_default();
+            let _ = client.publish(SPEECH_SAY_TOPIC, QoS::AtLeastOnce, false, speech.clone()).await;
+            let _ = client.publish(ANNOUNCE_TOPIC, QoS::AtLeastOnce, false, speech).await;
+            "Voice Synth"
+        }
+    };
+    let reply_str = outputs_100::format_global_chat_reply(&reply.reply, service, current_time_ms());
+    let _ = ws_tx.send(reply_str.clone());
+    let _ = client.publish(GLOBAL_CHAT_TOPIC, QoS::AtLeastOnce, false, reply_str).await;
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -117,29 +230,32 @@ async fn main() -> Result<()> {
         .unwrap_or_else(|_| "1883".to_string())
         .parse()
         .context("Invalid MQTT_PORT")?;
-    let ws_port: u16 = env::var("WS_PORT")
-        .unwrap_or_else(|_| "8080".to_string())
-        .parse()
-        .context("Invalid WS_PORT")?;
+    let ws_port: u16 = match env::var("WS_PORT") {
+        Ok(v) => v.parse().context("Invalid WS_PORT")?,
+        Err(_) => WS_PORT_DEFAULT,
+    };
     let client_id = env::var("MQTT_CLIENT_ID").unwrap_or_else(|_| "apk-yo-chat-engine-hub".to_string());
+    let mailbox = Mailbox::new()?;
 
-    info!(
-        "Starting APK:Yo Chat Engine Container. MQTT: {}:{}, WS Port: {}",
-        mqtt_host, mqtt_port, ws_port
-    );
+    info!("Starting APK:Yo. MQTT: {}:{}, WS Port: {}", mqtt_host, mqtt_port, ws_port);
+
+    // BIND FIRST, AND A FAILED BIND ENDS THE PROCESS. It used to end only the
+    // WebSocket task, leaving a process that served nothing and that
+    // `restart: unless-stopped` never restarted (LOOSE-control-yocontrol-main-4).
+    let addr = format!("0.0.0.0:{ws_port}");
+    let listener = TcpListener::bind(&addr)
+        .await
+        .with_context(|| format!("cannot bind the WebSocket / debug page on {addr}"))?;
+    info!("YO Chat Engine WebSocket server running on ws://{}", addr);
 
     // Track active connected devices & seats on the data bus
     let connected_devices: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
-    
-    // Register top-level system handlers & Executive Level hardware
     {
         let mut dev = connected_devices.lock().unwrap();
         dev.insert("YO Engine".to_string(), "YO Top-Level Chat Agent".to_string());
-        dev.insert("CEPO Rack".to_string(), "CEPO (Executive Level Rack Unit)".to_string());
         dev.insert("MQTT Broker".to_string(), "Top-Level Data Bus Broker".to_string());
     }
 
-    // Initialize embedded YoChatEngine & Voice Synthesis Plugin Hub
     let chat_engine = YoChatEngine::new();
     let voice_hub = VoiceSynthPluginHub::new();
 
@@ -147,80 +263,24 @@ async fn main() -> Result<()> {
     let (ws_tx, _ws_rx) = broadcast::channel::<String>(100);
     let ws_tx = Arc::new(ws_tx);
 
-    // Connect to MQTT Broker
     let mut mqttoptions = MqttOptions::new(&client_id, mqtt_host, mqtt_port);
     mqttoptions.set_keep_alive(Duration::from_secs(15));
-    let (mqtt_client, mut eventloop) = AsyncClient::new(mqttoptions, 10);
+    // A SPEECH OR SIREN WAV IS ~160 KB, and rumqttc's default ceiling is 10 KiB.
+    // Over it the publish is not refused — the session dies with
+    // `OutgoingPacketTooLarge`, reconnects, and drops whatever was in flight.
+    mqttoptions.set_max_packet_size(MAX_PACKET, MAX_PACKET);
+    if let Some((user, secret)) = apkaudio_contracts::broker_auth::credentials() {
+        mqttoptions.set_credentials(user, secret);
+    }
+    mqttoptions.set_last_will(LastWill::new(&mailbox.state, "unavailable", QoS::AtLeastOnce, true));
+    let (mqtt_client, mut eventloop) = AsyncClient::new(mqttoptions, 64);
 
-    // Subscribe to Global Chat, Presence, and Discovery topics
-    mqtt_client
-        .subscribe(GLOBAL_CHAT_TOPIC, QoS::AtLeastOnce)
-        .await
-        .context("Failed to subscribe to Global Chat topic")?;
-    mqtt_client
-        .subscribe("APK.audio/Gui/Chat/Presence/+", QoS::AtLeastOnce)
-        .await
-        .context("Failed to subscribe to presence topic")?;
-    mqtt_client
-        .subscribe("APK.audio/Discovery/#", QoS::AtLeastOnce)
-        .await
-        .context("Failed to subscribe to discovery topic")?;
-    mqtt_client
-        .subscribe("APK.audio/Yo/chat/input/#", QoS::AtLeastOnce)
-        .await
-        .context("Failed to subscribe to Yo chat topics")?;
-    mqtt_client
-        .subscribe("APK.audio/Executive/#", QoS::AtLeastOnce)
-        .await
-        .context("Failed to subscribe to Executive level topics")?;
-    mqtt_client
-        .subscribe("APK.audio/Yo/voice/capture", QoS::AtLeastOnce)
-        .await
-        .context("Failed to subscribe to Voice Capture topic")?;
-    mqtt_client
-        .subscribe("APK.audio/Gui/Chat/SOS/#", QoS::AtLeastOnce)
-        .await
-        .context("Failed to subscribe to SOS Big Alarm topic")?;
-
-    info!("Subscribed to data bus presence & chat topics.");
-
-    // Announce YO presence in Global Chat room (retained presence)
-    let presence_client = mqtt_client.clone();
-    let presence_seat = format!("{}{}", GLOBAL_CHAT_PRESENCE_PREFIX, client_id);
-    tokio::spawn(async move {
-        sleep(Duration::from_millis(500)).await;
-        let presence_payload = serde_json::json!({
-            "clientId": client_id,
-            "id": "YO",
-            "name": "YO",
-            "service": "Chat Agent",
-            "admin": true,
-            "state": "here",
-            "at": current_time_ms()
-        });
-        let _ = presence_client
-            .publish(&presence_seat, QoS::AtLeastOnce, true, presence_payload.to_string())
-            .await;
-        info!("Announced YO presence on retained topic '{}'", presence_seat);
-    });
-
-    // Spawn WebSocket Server
+    // WebSocket server on the listener bound above
     let ws_tx_clone = ws_tx.clone();
     let mqtt_client_ws = mqtt_client.clone();
     let engine_ws = chat_engine.clone();
     let voice_hub_ws = voice_hub.clone();
-
     tokio::spawn(async move {
-        let addr = format!("0.0.0.0:{}", ws_port);
-        let listener = match TcpListener::bind(&addr).await {
-            Ok(l) => l,
-            Err(e) => {
-                error!("Failed to bind WebSocket listener on {}: {:?}", addr, e);
-                return;
-            }
-        };
-        info!("YO Chat Engine WebSocket server running on ws://{}", addr);
-
         while let Ok((mut stream, peer_addr)) = listener.accept().await {
             info!("New connection from {}", peer_addr);
             let ws_tx_conn = ws_tx_clone.clone();
@@ -255,8 +315,6 @@ async fn main() -> Result<()> {
                     }
                 }
 
-
-
                 let ws_stream = match accept_async(stream).await {
                     Ok(s) => s,
                     Err(e) => {
@@ -264,7 +322,6 @@ async fn main() -> Result<()> {
                         return;
                     }
                 };
-
 
                 let (mut write, mut read) = ws_stream.split();
 
@@ -285,17 +342,17 @@ async fn main() -> Result<()> {
 
                             if !message_text.is_empty() {
                                 let (user_msg, engine_reply) = engine.process_message(&room, &sender, &message_text);
+                                publish_all(&mqtt_c, &engine_reply.publications).await;
 
                                 if let Ok(user_json) = serde_json::to_string(&user_msg) {
                                     let _ = ws_tx_conn.send(user_json);
                                 }
 
                                 let audio_pcm_base64 = if engine_reply.command_action.as_deref() == Some("CMD_BIG_ALARM") {
-                                    v_hub.generate_big_alarm_siren(5.0).ok().map(|buf| buf.pcm_base64)
+                                    v_hub.generate_big_alarm_siren(SIREN_SECS).ok().map(|buf| buf.pcm_base64)
                                 } else {
                                     v_hub.synthesize_speech(&engine_reply.reply).ok().map(|buf| buf.pcm_base64)
                                 };
-
 
                                 let global_reply = serde_json::json!({
                                     "kind": "said",
@@ -317,7 +374,6 @@ async fn main() -> Result<()> {
                                 let _ = ws_tx_conn.send(global_reply_str.clone());
                                 let _ = mqtt_c.publish(GLOBAL_CHAT_TOPIC, QoS::AtLeastOnce, false, global_reply_str).await;
                             }
-
                         }
                     }
                 }
@@ -343,229 +399,125 @@ async fn main() -> Result<()> {
                 uptime_secs: start_time.elapsed().as_secs(),
             };
             if let Ok(payload) = serde_json::to_string(&status) {
-                let _ = heartbeat_client
-                    .publish("APK.audio/Yo/status", QoS::AtMostOnce, false, payload)
-                    .await;
+                let _ = heartbeat_client.publish(STATUS_TOPIC, QoS::AtMostOnce, false, payload).await;
             }
         }
     });
 
-    // MQTT Event Loop: Ingest messages & presence updates
+    // SOS calls standing on the bus, by caller. When the last one is stood
+    // down the retained siren on `Yo/alarm` is cleared with it, so a reload
+    // finds no alarm the room has already ended (LOOSE-control-yocontrol-main-2).
+    let mut standing_sos: HashSet<String> = HashSet::new();
+    let presence_seat = format!("{}{}", PRESENCE_PREFIX, client_id);
+
     loop {
         match eventloop.poll().await {
-            Ok(notification) => match notification {
-                Event::Incoming(Packet::Publish(publish)) => {
-                    let topic = publish.topic;
-                    let payload_str = String::from_utf8_lossy(&publish.payload);
-
-                    // Track seats/presence
-                    if topic.starts_with(GLOBAL_CHAT_PRESENCE_PREFIX) {
-                        if payload_str.trim().is_empty() {
-                            // seat cleared
-                            let seat_key = topic.trim_start_matches(GLOBAL_CHAT_PRESENCE_PREFIX);
-                            connected_devices.lock().unwrap().remove(seat_key);
-                        } else if let Ok(presence) = serde_json::from_str::<SeatPresence>(&payload_str) {
-                            let name = presence.name.unwrap_or_else(|| "Unknown Device".to_string());
-                            let service = presence.service.unwrap_or_else(|| "Device".to_string());
-                            let key = presence.client_id.unwrap_or_else(|| topic.clone());
-                            connected_devices.lock().unwrap().insert(key, format!("{} ({})", name, service));
-                        }
+            Ok(Event::Incoming(Packet::ConnAck(_))) => {
+                // EVERY (RE)CONNECT: a clean session forgets subscriptions, so
+                // they are made here, against the two declared lists, and the
+                // mailbox and the seat are restated.
+                info!("Connected to MQTT broker.");
+                for topic in INGEST_TOPICS.iter().chain(WATCH_TOPICS) {
+                    if let Err(e) = mqtt_client.try_subscribe(*topic, QoS::AtLeastOnce) {
+                        error!("cannot subscribe to {topic}: {e}");
                     }
-                    // Handle Discovery topics
-                    else if topic.starts_with("APK.audio/Discovery/") {
-                        let parts: Vec<&str> = topic.split('/').collect();
-                        if parts.len() >= 4 {
-                            let proto_device = format!("{}:{}", parts[2], parts[3]);
+                }
+                let _ = mqtt_client.try_publish(&mailbox.state, QoS::AtLeastOnce, true, "listening");
+                let _ = mqtt_client.try_publish(
+                    &mailbox.detail,
+                    QoS::AtLeastOnce,
+                    true,
+                    format!("WebSocket and debug page on :{ws_port}; chat on {GLOBAL_CHAT_TOPIC} and {CHAT_INPUT_PREFIX}<room>"),
+                );
+                let seat = serde_json::json!({
+                    "clientId": client_id, "id": "YO", "name": "YO", "service": "Chat Agent",
+                    "admin": true, "state": "here", "at": current_time_ms()
+                });
+                let _ = mqtt_client.try_publish(&presence_seat, QoS::AtLeastOnce, true, seat.to_string());
+            }
+            Ok(Event::Incoming(Packet::Publish(publish))) => {
+                let topic = publish.topic.clone();
+                let payload_str = String::from_utf8_lossy(&publish.payload).to_string();
+
+                if let Some(seat_key) = topic.strip_prefix(PRESENCE_PREFIX) {
+                    if payload_str.trim().is_empty() {
+                        connected_devices.lock().unwrap().remove(seat_key);
+                    } else if let Ok(presence) = serde_json::from_str::<SeatPresence>(&payload_str) {
+                        let name = presence.name.unwrap_or_else(|| "Unknown Device".to_string());
+                        let service = presence.service.unwrap_or_else(|| "Device".to_string());
+                        let key = presence.client_id.unwrap_or_else(|| topic.clone());
+                        connected_devices.lock().unwrap().insert(key, format!("{} ({})", name, service));
+                    }
+                } else if let Some(rest) = topic.strip_prefix(DISCOVERY_PREFIX) {
+                    let parts: Vec<&str> = rest.split('/').collect();
+                    if parts.len() >= 2 {
+                        let proto_device = format!("{}:{}", parts[0], parts[1]);
+                        if payload_str.trim().is_empty() {
+                            connected_devices.lock().unwrap().remove(&proto_device);
+                        } else {
                             connected_devices.lock().unwrap().insert(proto_device.clone(), proto_device);
                         }
                     }
-                    // Handle Voice Capture buffers sent to YO for processing
-                    else if topic == "APK.audio/Yo/voice/capture" {
-                        info!("YO received raw Voice Capture buffer for processing.");
-                        let (_user_msg, engine_reply) = chat_engine.process_message("Global", "VoiceCapture", "Voice command capture received");
-                        let speech_payload = serde_json::json!({
-                            "speaker": "YO",
-                            "text": engine_reply.reply,
-                            "is_alert": false,
-                            "timestamp_ms": current_time_ms()
-                        });
-                        let _ = mqtt_client
-                            .publish("APK.audio/Yo/speech/say", QoS::AtLeastOnce, false, speech_payload.to_string())
-                            .await;
-                    }
-                    // Handle SOS / Big Alarm standing topics
-                    else if topic.starts_with("APK.audio/Gui/Chat/SOS/") {
+                } else if let Some(caller) = topic.strip_prefix(SOS_PREFIX) {
+                    if payload_str.trim().is_empty() {
+                        // Stood down. The last one standing takes the siren with it.
+                        standing_sos.remove(caller);
+                        if standing_sos.is_empty() {
+                            let _ = mqtt_client.publish(ALARM_TOPIC, QoS::AtLeastOnce, true, Vec::<u8>::new()).await;
+                        }
+                    } else {
+                        let new_call = standing_sos.insert(caller.to_string());
+                        // A RETAINED delivery is a call that was already standing
+                        // when this session subscribed — sounded when it was
+                        // raised, not again on every reconnect. YO's own call
+                        // was sounded by the turn that raised it.
+                        if publish.retain || topic == SOS_YO_TOPIC || !new_call {
+                            continue;
+                        }
                         info!("YO Big Alarm triggered via SOS topic '{}': {}", topic, payload_str);
-                        if let Ok(siren_buf) = voice_hub.generate_big_alarm_siren(5.0) {
-                            if let Ok(siren_json) = serde_json::to_string(&siren_buf) {
-                                let _ = mqtt_client
-                                    .publish("APK.audio/Yo/alarm", QoS::AtLeastOnce, true, siren_json.clone())
-                                    .await;
-                                let _ = mqtt_client
-                                    .publish("APK.audio/Yo/speech/audio", QoS::AtLeastOnce, false, siren_json)
-                                    .await;
-                            }
-                        }
+                        sound_siren(&mqtt_client, &voice_hub).await;
                     }
-                    // Handle Global Chat Messages
-                    else if topic == GLOBAL_CHAT_TOPIC {
-                        if let Ok(global_msg) = serde_json::from_str::<GlobalChatMessage>(&payload_str) {
-                            if let Some(ref from) = global_msg.from {
-                                if from.id == "YO" || from.name == "YO" {
-                                    continue;
-                                }
-
-                                if let Some(ref text) = global_msg.text {
-                                    info!("Global Chat message from '{}': {}", from.name, text);
-                                    let (_user_msg, engine_reply) = chat_engine.process_message("Global", &from.name, text);
-
-                                    // If action is CMD_BIG_ALARM, trigger the Big Alarm siren and publish SOS payload
-                                    if engine_reply.command_action.as_deref() == Some("CMD_BIG_ALARM") {
-                                        info!("🚨 YO BIG ALARM ACTIVATED BY '{}'", from.name);
-
-                                        // 1. Generate & publish Big Alarm siren audio buffer
-                                        if let Ok(siren_buf) = voice_hub.generate_big_alarm_siren(5.0) {
-                                            if let Ok(siren_json) = serde_json::to_string(&siren_buf) {
-                                                let _ = mqtt_client
-                                                    .publish("APK.audio/Yo/alarm", QoS::AtLeastOnce, true, siren_json.clone())
-                                                    .await;
-                                                let _ = mqtt_client
-                                                    .publish("APK.audio/Yo/speech/audio", QoS::AtLeastOnce, false, siren_json)
-                                                    .await;
-                                            }
-                                        }
-
-                                        // 2. Publish retained SOS payload to Global Chat SOS topic
-                                        let sos_payload = serde_json::json!({
-                                            "caller": from.name,
-                                            "level": "BIG_ALARM",
-                                            "message": "YO BIG ALARM ACTIVATED ON SYSTEM DATA BUS",
-                                            "at": current_time_ms()
-                                        });
-                                        let _ = mqtt_client
-                                            .publish("APK.audio/Gui/Chat/SOS/YO_BIG_ALARM", QoS::AtLeastOnce, true, sos_payload.to_string())
-                                            .await;
-
-                                        let reply_payload = serde_json::json!({
-                                            "kind": "said",
-                                            "clientId": "apk-yo-chat-engine",
-                                            "from": {
-                                                "id": "YO",
-                                                "name": "YO",
-                                                "service": "Big Alarm",
-                                                "admin": true
-                                            },
-                                            "text": engine_reply.reply,
-                                            "at": current_time_ms()
-                                        });
-
-                                        let reply_str = reply_payload.to_string();
-                                        let _ = ws_tx.send(reply_str.clone());
-                                        let _ = mqtt_client
-                                            .publish(GLOBAL_CHAT_TOPIC, QoS::AtLeastOnce, false, reply_str)
-                                            .await;
-                                    }
-                                    // If action is CMD_BUS_YO_ECHO, broadcast device echo responses
-                                    else if engine_reply.command_action.as_deref() == Some("CMD_BUS_YO_ECHO") {
-                                        let devices_snapshot = {
-                                            let dev = connected_devices.lock().unwrap();
-                                            dev.values().cloned().collect::<Vec<String>>()
-                                        };
-
-                                        // 1. Send data bus echo broadcast signal
-                                        let echo_signal = serde_json::json!({
-                                            "action": "ECHO",
-                                            "trigger": "YO",
-                                            "sender": from.name,
-                                            "at": current_time_ms()
-                                        });
-                                        let _ = mqtt_client
-                                            .publish("APK.audio/Yo/echo", QoS::AtLeastOnce, false, echo_signal.to_string())
-                                            .await;
-
-                                        // 2. Publish device echo replies for each connected device
-                                        let echo_lines: Vec<String> = devices_snapshot
-                                            .iter()
-                                            .map(|dev_name| format!("YO - {} is connected", dev_name))
-                                            .collect();
-
-                                        let full_echo_reply = format!(
-                                            "Yo {}!\n{}",
-                                            from.name,
-                                            echo_lines.join("\n")
-                                        );
-
-                                        let reply_payload = serde_json::json!({
-                                            "kind": "said",
-                                            "clientId": "apk-yo-chat-engine",
-                                            "from": {
-                                                "id": "YO",
-                                                "name": "YO",
-                                                "service": "Chat Agent",
-                                                "admin": true
-                                            },
-                                            "text": full_echo_reply,
-                                            "at": current_time_ms()
-                                        });
-
-                                        let reply_str = reply_payload.to_string();
-                                        let _ = ws_tx.send(reply_str.clone());
-                                        let _ = mqtt_client
-                                            .publish(GLOBAL_CHAT_TOPIC, QoS::AtLeastOnce, false, reply_str)
-                                            .await;
-                                    } else {
-                                        // 1. Synthesize audio buffer via VoiceSynthPluginHub (Yo Plugin Hub)
-                                        if let Ok(audio_buf) = voice_hub.synthesize_speech(&engine_reply.reply) {
-                                            if let Ok(audio_json) = serde_json::to_string(&audio_buf) {
-                                                let _ = mqtt_client
-                                                    .publish("APK.audio/Yo/speech/audio", QoS::AtLeastOnce, false, audio_json)
-                                                    .await;
-                                            }
-                                        }
-
-                                        // 2. Publish Voice Synth speech payload for WebSpeech / TTS clients
-                                        let speech_payload = serde_json::to_string(&chat_engine::YoSpeechPayload::new(
-                                            "YO",
-                                            &engine_reply.reply,
-                                            engine_reply.is_alert,
-                                            current_time_ms(),
-                                        )).unwrap_or_default();
-                                        let _ = mqtt_client
-                                            .publish("APK.audio/Yo/speech/say", QoS::AtLeastOnce, false, speech_payload.clone())
-                                            .await;
-                                        let _ = mqtt_client
-                                            .publish("APK.audio/Yo/announce", QoS::AtLeastOnce, false, speech_payload)
-                                            .await;
-
-                                        let reply_payload = serde_json::json!({
-                                            "kind": "said",
-                                            "clientId": "apk-yo-chat-engine",
-                                            "from": {
-                                                "id": "YO",
-                                                "name": "YO",
-                                                "service": "Voice Synth",
-                                                "admin": true
-                                            },
-                                            "text": engine_reply.reply,
-                                            "at": current_time_ms()
-                                        });
-
-                                        let reply_str = reply_payload.to_string();
-                                        let _ = ws_tx.send(reply_str.clone());
-                                        let _ = mqtt_client
-                                            .publish(GLOBAL_CHAT_TOPIC, QoS::AtLeastOnce, false, reply_str)
-                                            .await;
-                                    }
-                                }
-                            }
+                } else if topic == VOICE_CAPTURE_TOPIC {
+                    match inputs_000::normalize_from_topic(&topic, &payload_str, current_time_ms()) {
+                        Ok(request) if !request.as_user_request().content.trim().is_empty() => {
+                            // The capture brought its own transcript: answer the words.
+                            let sender = request.user_name.clone().unwrap_or_else(|| request.request.user_id.clone());
+                            answer(&mqtt_client, &chat_engine, &voice_hub, &ws_tx, &connected_devices,
+                                   &request.scope, &sender, &request.request.content).await;
                         }
+                        Ok(request) if request.is_untranscribed_voice() => {
+                            // PCM and no words. There is no speech recognizer in
+                            // this agent, so nothing is answered as if one had
+                            // listened (LOOSE-control-yocontrol-main-3).
+                            warn!("voice capture without a transcript — no speech recognizer here");
+                            let _ = mqtt_client
+                                .publish(&mailbox.detail, QoS::AtLeastOnce, true,
+                                    "a voice capture arrived without a transcript; apk-yo has no speech recognizer, so it was not answered")
+                                .await;
+                        }
+                        Ok(_) => {}
+                        Err(fault) => warn!("voice capture ignored: {fault}"),
                     }
+                } else if topic == GLOBAL_CHAT_TOPIC || topic.starts_with(CHAT_INPUT_PREFIX) {
+                    let Ok(request) = inputs_000::normalize_from_topic(&topic, &payload_str, current_time_ms()) else {
+                        continue;
+                    };
+                    // YO never answers itself.
+                    if request.request.user_id == "YO" || request.user_name.as_deref() == Some("YO") {
+                        continue;
+                    }
+                    let text = request.request.content.trim();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    // The Global Chat room is `Global`; `Yo/chat/input/<room>` names its own.
+                    let room = if topic == GLOBAL_CHAT_TOPIC { "Global" } else { request.scope.as_str() };
+                    let sender = request.user_name.clone().unwrap_or_else(|| request.request.user_id.clone());
+                    answer(&mqtt_client, &chat_engine, &voice_hub, &ws_tx, &connected_devices,
+                           room, &sender, text).await;
                 }
-                Event::Incoming(Packet::ConnAck(_)) => {
-                    info!("Connected to MQTT broker.");
-                }
-                _ => {}
-            },
+            }
+            Ok(_) => {}
             Err(e) => {
                 error!("MQTT loop error: {:?}", e);
                 sleep(Duration::from_secs(2)).await;
@@ -597,7 +549,17 @@ fn current_time_ms() -> u64 {
 /// to what was asked — while the siren the id had already triggered was sounding.
 /// `CMD_CEPO_RACK` and `CMD_DB_QUERY` resolve the same way and this file dispatches neither
 /// (`PLAN-1060.01`).
-fn run_pipeline(user_id: &str, room: &str, text: &str, now_ms: u64, history: Vec<String>) -> (String, Option<String>, bool) {
+/// One turn out of the pipeline. `publications` are what a Stage 5 tool asked
+/// to have sent; the caller publishes them (`publish_all`), or the tool's side
+/// effect never happens (LOOSE-control-yocontrol-main-3).
+pub struct PipelineTurn {
+    pub content: String,
+    pub command_action: Option<String>,
+    pub is_alert: bool,
+    pub publications: Vec<tool_execution_integration::MqttPublication>,
+}
+
+fn run_pipeline(user_id: &str, room: &str, text: &str, now_ms: u64, history: Vec<String>) -> PipelineTurn {
     // THE ROOM IS BOTH THE SESSION AND THE SCOPE HERE, and it is passed twice on
     // purpose rather than conflated into one argument (`PLAN-923.02`). The chat
     // engine's session IS its room -- `chat_engine.rs` calls this with
@@ -626,16 +588,23 @@ fn run_pipeline(user_id: &str, room: &str, text: &str, now_ms: u64, history: Vec
             // answer to what they asked. An id in neither vocabulary is still handed over, and
             // still comes back as the error it is.
             if tool_execution_integration::route(tool_name) != tool_execution_integration::Route::CommandAction {
-                tool_result = Some(tool_execution_integration::execute_tool(tool_name, parameters));
+                // The whole result, not `execute_tool`'s narrowed `ToolResult`:
+                // that drops `publications`, which is the tool's side effect.
+                tool_result = Some(tool_execution_integration::ToolExecutor::default().execute(tool_name, parameters));
             }
         }
     }
 
     let output =
-        core_reasoning_response_llm::generate_response(&structured, &augmented_context, tool_result.as_ref());
+        core_reasoning_response_llm::generate_response(
+            &structured,
+            &augmented_context,
+            tool_result.as_ref().map(|r| r.as_tool_result()).as_ref(),
+        );
     let is_alert = command_action.as_deref() == Some("CMD_BIG_ALARM");
+    let publications = tool_result.map(|r| r.publications).unwrap_or_default();
 
-    (output.content, command_action, is_alert)
+    PipelineTurn { content: output.content, command_action, is_alert, publications }
 }
 
 #[cfg(test)]
@@ -644,8 +613,9 @@ mod tests {
 
     #[test]
     fn a_raw_prompt_drives_all_six_stages_and_a_response_comes_out() {
-        let (content, command_action, is_alert) =
+        let PipelineTurn { content, command_action, is_alert, publications } =
             run_pipeline("operator-1", "studio-a", "what is the weather in the booth", 1_757_000_000_000, Vec::new());
+        assert!(publications.is_empty());
 
         assert_eq!(content, "Yo! Responding to prompt: \"what is the weather in the booth\"");
         assert_eq!(command_action, None);
@@ -654,7 +624,7 @@ mod tests {
 
     #[test]
     fn free_text_alarm_language_resolves_to_the_big_alarm_command_id() {
-        let (_, command_action, is_alert) =
+        let PipelineTurn { command_action, is_alert, .. } =
             run_pipeline("operator-1", "studio-a", "there is a fire in the booth", 1_757_000_000_000, Vec::new());
 
         assert_eq!(command_action, Some("CMD_BIG_ALARM".to_string()));
@@ -663,8 +633,8 @@ mod tests {
 
     #[test]
     fn a_command_action_step_never_narrates_a_plumbing_failure() {
-        let (content, _, _) =
-            run_pipeline("operator-1", "studio-a", "there is a fire in the booth", 1_757_000_000_000, Vec::new());
+        let content =
+            run_pipeline("operator-1", "studio-a", "there is a fire in the booth", 1_757_000_000_000, Vec::new()).content;
         assert!(!content.contains("unknown tool"), "{content}");
     }
 }

@@ -2,17 +2,20 @@
 services:
   apk-yo:
     build:
-      context: ../SRC
-      dockerfile: ../Docker/Dockerfile
+      # The monorepo root: the crate depends on contracts/rust by path.
+      context: "../../../.."
+      dockerfile: "PODS/POD.THIN/CONTROL.YoControl/Docker/Dockerfile"
     container_name: apk-yo
     restart: unless-stopped
-    ports:
-      - "8080:8080"
+    # NO `ports:` — with host networking compose discards them. The process
+    # binds WS_PORT itself: 8150, not 8080, which is Storage-Portal's published
+    # port on the same host (LOOSE-control-yocontrol-main-4). A failed bind
+    # now exits the process, so `restart: unless-stopped` acts on it.
     environment:
       - RUST_LOG=info
       - MQTT_HOST=${MQTT_HOST:-localhost}
       - MQTT_PORT=${MQTT_PORT:-1883}
-      - WS_PORT=${WS_PORT:-8080}
+      - WS_PORT=${WS_PORT:-8150}
       - MQTT_CLIENT_ID=apk-yo-ws-chat-hub
       # NO TOPIC_* HERE: apk-yo reads only MQTT_HOST/MQTT_PORT/WS_PORT/
       # MQTT_CLIENT_ID. Its topics are compiled constants in SRC/000_inputs and

@@ -14,3 +14,8 @@ serde_json = "1.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1.0"
+# The bus contract: the module mailbox (`baremetal_io::module_incoming`), the
+# Yo/ topic family (`topics::yo_*`, which the stage constants are tested
+# against) and broker credentials. By path, like every Rust agent here; the
+# Docker build therefore takes the monorepo root as its context.
+apkaudio-contracts = { path = "../../../../contracts/rust" }
