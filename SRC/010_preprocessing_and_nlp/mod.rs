@@ -658,9 +658,8 @@ pub fn extract_entities(text: &str, tokens: &[String]) -> HashMap<String, String
 }
 
 // ---------------------------------------------------------------------------
-// Fixtures. `nlp_fixtures.json` is the single table both halves of this stage
-// are held to — `handler.py` reads the same file, so the Rust and the Python
-// cannot drift without one of them going red.
+// Fixtures. `nlp_fixtures.json` is the table this stage is held to; the
+// tests below read it, so a case changed there is a case asserted here.
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]

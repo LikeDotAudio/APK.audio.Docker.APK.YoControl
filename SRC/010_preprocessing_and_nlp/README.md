@@ -85,9 +85,8 @@ in urgency order, so `alarm` outranks everything.
 
 ## Verifying
 
-`nlp_fixtures.json` is one table both halves are held to, so they cannot drift silently:
+`nlp_fixtures.json` is the table the tests read:
 
 ```bash
-cargo test --offline preprocessing_nlp   # the Rust half, from APK:Yo/SRC/
-python3 handler.py                       # the Python half, from this folder
+cargo test --offline preprocessing_nlp   # from SRC/
 ```

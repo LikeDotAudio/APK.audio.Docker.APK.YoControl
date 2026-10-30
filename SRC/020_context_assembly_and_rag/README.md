@@ -36,12 +36,9 @@ on, the history, the ordered roster, and the scored chunks that survived retriev
   so the same question returns the same order every run.
 - **A chunk that matches nothing is dropped**, never padded out to fill `top_k`. An unrelated
   chunk in the prompt is how a grounded answer becomes a confident wrong one.
-- **The two faces agree.** `mod.rs` and `handler.py` carry the same corpus, the same stop
-  list and the same scoring weights. Change one, change both.
 
 ## Verifying
 
-    cargo test --offline context_assembly_rag        # from APK:PODS/APK:Yo
-    python3 03_Context_Assembly_and_RAG/handler.py   # the same assertions, Python side
+    cargo test --offline context_assembly_rag        # from SRC/
 
 Ruled by `PLAN-920.01`.

@@ -38,8 +38,6 @@ or `command` carrying `/`, `+` or `#` — that last one is what stops a paramete
 addressing a rack unit nobody named.
 
 ## Files
-- `mod.rs` — the running implementation, with its unit tests
-- `handler.py` — the readable mirror of the same contract; the two agree on `TOOLS`,
-  on `BUS_PREFIX` and on what counts as an error. That agreement used to be held by
-  this sentence alone, which is a thing that cannot fail; `../stage_parity.py` now
-  compares the two and exits non-zero when they diverge (PLAN-933.01).
+- `mod.rs` — the only implementation, with its unit tests. The Python mirror
+  (`handler.py`) and its parity checker are gone. `src/main.rs::run_pipeline` keeps
+  the whole `ToolExecutionResult` and `publish_all` sends its `publications`.
