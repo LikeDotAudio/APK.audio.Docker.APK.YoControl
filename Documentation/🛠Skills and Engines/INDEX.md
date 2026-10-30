@@ -76,3 +76,6 @@
 | web-status | Dedicated skill guide and execution commands for checking domain status, HTTP latency, SSL certificate validity, and FTPS server health for https://ap | `.apk.skills/web-status.md` |
 | work-on-this-thing | Take one handed thing — a plan file, a ROADMAP line, a backlog card or a bare sentence — and actually work it. Checks the changelog, git history and s | `.apk.skills/work-on-this-thing.md` |
 
+<!-- wiki:index -->
+_Nothing filed here yet._
+<!-- /wiki:index -->

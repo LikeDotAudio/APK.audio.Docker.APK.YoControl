@@ -12,7 +12,7 @@ over WebSocket; GUI seats talk to it through `APK.audio/Gui/Chat/Message`.
 | **Serves** | one TCP port, `WS_PORT` (default **8080**): a WebSocket upgrade is a chat client; a plain `GET` / `HEAD` gets the debug page (`/`, `/style.css`, `/app.js` from `SRC/www/`, compiled in by `SRC/src/web_ui.rs`) |
 | **Talks to** | the broker (`MQTT_HOST` / `MQTT_PORT`, default `127.0.0.1:1883`; client id `MQTT_CLIENT_ID`) |
 | **Config** | environment only: `MQTT_HOST`, `MQTT_PORT`, `WS_PORT`, `MQTT_CLIENT_ID`, `RUST_LOG`. Nothing reads `SRC/config.ini`; it describes the agent for a reader |
-| **Docs** | `DOCS/000_INPUT_100_OUTPUT_RUST_ARCHITECTURE.md` (the pipeline), `DOCS/CONTRACTS.md` (the topics), `DOCS/YO-CONTROL-TALKBACK-AUDIT.md` (the VB.NET prototype it descends from); each stage folder in `SRC/` has its own `README.md` |
+| **Docs** | `Documentation/000_INPUT_100_OUTPUT_RUST_ARCHITECTURE.md` (the pipeline), `Documentation/CONTRACTS.md` (the topics), `Documentation/YO-CONTROL-TALKBACK-AUDIT.md` (the VB.NET prototype it descends from); each stage folder in `SRC/` has its own `README.md` |
 
 ## Run, build, test
 
@@ -106,7 +106,7 @@ publishes with its own string literals.
   (`Docker/Dockerfile`).
 
 This app does not follow the bus mailbox contract (`…/System/Protocols/<module>/incoming|outgoing/…`): it
-publishes no `incoming/state`, has no last will, and keeps its own `APK.audio/Yo/…` tree — see `DOCS/CONTRACTS.md`.
+publishes no `incoming/state`, has no last will, and keeps its own `APK.audio/Yo/…` tree — see `Documentation/CONTRACTS.md`.
 
 ## Plans
 
