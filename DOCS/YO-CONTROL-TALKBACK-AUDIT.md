@@ -1,6 +1,6 @@
 # 🎙️ Technical Audit: Legacy VB Voice Control & Talkback Modules (`YoControl.vb` & `YoTalkback.vb`)
 
-**Target Path:** `APK:DOCKERS/APK:Yo/DOCS/YO-CONTROL-TALKBACK-AUDIT.md`  
+**Location:** `PODS/POD.THIN/CONTROL.YoControl/DOCS/YO-CONTROL-TALKBACK-AUDIT.md`  
 **Audited Source Files:**
 - `/home/anthony/Downloads/YoTalkback.vb` (14 lines, 211 bytes)
 - `/home/anthony/Downloads/YoControl.vb` (259 lines, 9,157 bytes)
@@ -114,13 +114,13 @@ The file contains an extensive commented-out `Select Case` block detailing direc
 
 ## 4. Architectural Evolution & Mapping to Modern `APK:Yo`
 
-The legacy VB code established core patterns that have been refactored into the modern Rust & Python containerized architecture in `APK:Yo` (see [000_INPUT_100_OUTPUT_RUST_ARCHITECTURE.md](file:///home/anthony/Documents/GitProjects/APK.audio/APK:DOCKERS/APK:Yo/DOCS/000_INPUT_100_OUTPUT_RUST_ARCHITECTURE.md)):
+The legacy VB code established core patterns that have been refactored into the modern Rust & Python containerized architecture in `APK:Yo` (see [000_INPUT_100_OUTPUT_RUST_ARCHITECTURE.md](000_INPUT_100_OUTPUT_RUST_ARCHITECTURE.md)):
 
 ```
 ┌─────────────────────────────────────────┐      ┌──────────────────────────────────────────┐
 │  Legacy VB.NET Architecture             │      │  Modern Containerized APK:Yo             │
 ├─────────────────────────────────────────┤      ├──────────────────────────────────────────┤
-│ - System.Speech.Recognition (SRGS XML)  │ ───► │ - 000_Input (Chat & STT Voice Ingest)    │
+│ - System.Speech.Recognition (SRGS XML)  │ ───► │ - 000_inputs (Chat & Voice Ingest; no STT)│
 │ - System.Speech.Synthesis (Local TTS)   │ ───► │ - 100_Outputs (Text & TTS Audio Dispatch)│
 │ - Direct WinForms UI Interop            │ ───► │ - Single Pane of Glass (SPOG) & WebPortal│
 │ - Single-machine local execution        │ ───► │ - Docker containerized Rust device agent │
@@ -128,11 +128,11 @@ The legacy VB code established core patterns that have been refactored into the 
 ```
 
 ### 4.1 Stage Mapping
-1. **`000_Input` (User Interface & Input Collection)**: Replaces local WinForms `reco_SpeechRecognized` with WebSocket text/audio packet ingestion on port `8080` and `APK.audio/Yo/voice/capture` PCM buffers.
-2. **`002_Preprocessing_and_NLP`**: Replaces hardcoded SRGS grammar rules (`WindowActionsRule`, `InstrumentsRule`, etc.) with modular regex and NLP fixtures (`nlp_fixtures.json`).
-3. **`003_Context` & `004_Orchestration`**: Replaces static `Select Case` branches with dynamic context assembly and intent orchestrators (`handler.py` & `mod.rs`).
-4. **`005_Tools` & `006_LLM Response`**: Executes hardware dispatch to bench instruments and passes text responses to the output layer.
-5. **`100_Outputs` (Text & Voice Synthesis TTS)**: Replaces `synth.SpeakAsync(...)` with MQTT broadcasts over `APK.audio/Yo/chat/reply`, `APK.audio/Yo/speech/audio`, and `APK.audio/Yo/announce`.
+1. **`000_inputs` (User Interface & Input Collection)**: Replaces local WinForms `reco_SpeechRecognized` with WebSocket text/audio packet ingestion on port `8080` and `APK.audio/Yo/voice/capture` PCM buffers.
+2. **`010_preprocessing_and_nlp`**: Replaces hardcoded SRGS grammar rules (`WindowActionsRule`, `InstrumentsRule`, etc.) with modular regex and NLP fixtures (`nlp_fixtures.json`).
+3. **`020_context` & `030_orchestration`**: Replaces static `Select Case` branches with context assembly and intent orchestration (`mod.rs`).
+4. **`040_tools` & `050_response`**: Declares the tool whitelist and produces the text reply (a deterministic placeholder; no tool publication reaches hardware yet).
+5. **`100_outputs` (Text & tone audio)**: Replaces `synth.SpeakAsync(...)` with MQTT broadcasts over `APK.audio/Gui/Chat/Message`, `APK.audio/Yo/speech/say`, `APK.audio/Yo/speech/audio` and `APK.audio/Yo/announce`; spoken words are left to the client that renders `speech/say`.
 
 ---
 

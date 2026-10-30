@@ -1,7 +1,7 @@
 # 🦀 APK:Yo - Pure Rust Architecture: `000_Input` & `100_Outputs` Specification
 
-**Target Location:** `APK:DOCKERS/APK:Yo/DOCS/000_INPUT_100_OUTPUT_RUST_ARCHITECTURE.md`  
-**Source Path:** `APK:DOCKERS/APK:Yo/SRC`  
+**Location:** `PODS/POD.THIN/CONTROL.YoControl/DOCS/000_INPUT_100_OUTPUT_RUST_ARCHITECTURE.md`  
+**Source Path:** `PODS/POD.THIN/CONTROL.YoControl/SRC`  
 **Engine Implementation:** 100% Native Rust (`tokio`, `tokio-tungstenite`, `rumqttc`, `serde_json`)  
 **Audit Date:** 2026-09-13  
 
@@ -15,37 +15,37 @@ The control engine is structured as a pipeline bounded by **Input Collection (`0
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│  000_Input (Input Collection: Chat Frames & STT Voice Capture Buffers)      │
+│  000_inputs (Input Collection: Chat Frames & Voice Capture Buffers)         │
 └──────────────────────────────────────┬──────────────────────────────────────┘
                                        │ StructuredRequest
 ┌──────────────────────────────────────▼──────────────────────────────────────┐
-│  002_Preprocessing_and_NLP          (Intent Classification & PII Scrub)    │
+│  010_preprocessing_and_nlp          (Intent Classification & PII Scrub)    │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│  003_Context_Assembly_and_RAG       (Conversation History & Knowledge RAG)  │
+│  020_context_assembly_and_rag       (Conversation History & Knowledge RAG)  │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│  004_Orchestration_Decision_Engine  (Tool Registry & Sequence Planning)     │
+│  030_orchestration_and_decision_engine (Tool Registry & Sequence Planning)  │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│  005_Tool_Execution_Integration     (CEPO Rack, DMM, Scope, PSU, Hardware)  │
+│  040_tool_execution_and_integration (voice.*, cepo.*, bus.broadcast)        │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│  006_Core_Reasoning_Response_LLM    (Response Synthesis & Command Payload)  │
+│  050_core_reasoning_and_response_llm (Placeholder Response Generator)       │
 └──────────────────────────────────────┬──────────────────────────────────────┘
                                        │ ChatResponse / Execution Outcome
 ┌──────────────────────────────────────▼──────────────────────────────────────┐
-│  100_Outputs (Output Dispatch: WS Broadcast, Text MQTT & TTS Audio Buffers) │
+│  100_outputs (Output Dispatch: WS Broadcast, Text MQTT & Tone WAV Buffers)  │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 2. Input Stage: `000_Input` (Chat & Voice Recognition Ingestion)
+## 2. Input Stage: `000_inputs` (Chat & Voice Ingestion)
 
-The `000_Input` stage (`01_User_Interface_and_Input_Collection/mod.rs`) acts as the ingestion boundary. It accepts inputs from both text and audio modalities:
+The `000_inputs` stage (`SRC/000_inputs/mod.rs`) acts as the ingestion boundary. It accepts inputs from both text and audio modalities:
 
 ### 2.1 Input Modalities
 1. **Chat Ingestion (Text)**:
    - **WebSocket Server (`ws://0.0.0.0:8080`)**: Accepts JSON text frames (`{"room":"studio-a","sender":"SPOG-1","message":"Yo!"}`) or raw string frames from touch panels and WebPortal interfaces.
    - **MQTT Data Bus**: Subscribes to `APK.audio/Gui/Chat/Message` and per-room topics `APK.audio/Yo/chat/input/#`.
-2. **Voice Recognition / STT Ingestion (Audio)**:
+2. **Voice Capture (Audio) — carried, not transcribed**:
    - **Voice Capture Topic**: Subscribes to `APK.audio/Yo/voice/capture`.
    - **Voice Capture Payload**: Ingests Base64-encoded PCM audio streams (`audio_pcm_base64`) along with declared sample rate (`audio_sample_rate`), channel count (`audio_channels`), and audio format metadata (`AudioFormat::Declared`, `AudioFormat::Partial`, or `AudioFormat::Undeclared`).
 
@@ -69,31 +69,30 @@ pub struct StructuredRequest {
 
 ---
 
-## 3. Core Processing Pipeline (Stages 002 – 006)
+## 3. Core Processing Pipeline (`010` – `050`)
 
 Between `000_Input` and `100_Outputs`, the request flows through five Rust processing stages:
 
-- **Stage 002 (`02_Preprocessing_and_NLP`)**: Normalizes whitespace, detects SOS/Alarm triggers, scrubs PII, and extracts intent entities.
-- **Stage 003 (`03_Context_Assembly_and_RAG`)**: Assembles per-room chat history (`YoChatEngine` 5-turn sliding window) and retrieves knowledge vectors.
-- **Stage 004 (`04_Orchestration_and_Decision_Engine`)**: Matches intent to executable tools (`CMD_BIG_ALARM`, `CMD_CEPO_RACK`, `CMD_BUS_YO_ECHO`, `CMD_DB_QUERY`) and generates sequence plans.
-- **Stage 005 (`05_Tool_Execution_and_Integration`)**: Executes hardware dispatch commands against test & measurement instruments (Multimeters, Scopes, Power Supplies, CEPO Racks).
-- **Stage 006 (`06_Core_Reasoning_and_Response_LLM`)**: Synthesizes final text responses, formats alerts, and binds metadata for output dispatch.
+- **`010_preprocessing_and_nlp`**: Normalizes whitespace, detects SOS/Alarm triggers, scrubs PII, and extracts intent entities.
+- **`020_context_assembly_and_rag`**: Assembles per-room chat history (`YoChatEngine` 5-turn sliding window) and retrieves chunks from a built-in knowledge base (`KnowledgeBase::builtin()`).
+- **`030_orchestration_and_decision_engine`**: Matches intent to executable tools (`CMD_BIG_ALARM`, `CMD_CEPO_RACK`, `CMD_BUS_YO_ECHO`, `CMD_DB_QUERY`) and generates sequence plans.
+- **`040_tool_execution_and_integration`**: Admits the whitelisted tools `voice.speak`, `voice.alarm_siren`, `voice.select_plugin`, `cepo.command`, `cepo.status`, `bus.broadcast` and returns the MQTT publications each wants sent. `src/main.rs` does not publish them, so no tool reaches hardware today; `CMD_*` steps are left to the command dispatcher in `main.rs`.
+- **`050_core_reasoning_and_response_llm`**: Builds the LLM prompt and produces the reply with `llm_generate`, a deterministic placeholder — no model is called.
 
 ---
 
-## 4. Output Stage: `100_Outputs` (Text & Voice Synthesis TTS)
+## 4. Output Stage: `100_outputs` (Text & Tone Audio)
 
-The `100_Outputs` stage (managed by `src/main.rs`, `src/chat_engine.rs`, and `src/voice_hub.rs`) handles multi-surface response dispatch across both text and synthesized audio:
+The `100_outputs` stage (managed by `src/main.rs`, `src/chat_engine.rs`, and `src/voice_hub.rs`) handles multi-surface response dispatch across both text and synthesized audio:
 
 ### 4.1 Dual Output Surfaces
 
 #### 1. Text Outputs (`100_Outputs_Text`)
 - **WebSocket Broadcast**: Pushes JSON chat objects to all active WebSocket clients connected on `ws://0.0.0.0:8080`.
 - **Global Chat MQTT Topic**: Publishes response payloads to `APK.audio/Gui/Chat/Message`.
-- **Room Reply MQTT Topic**: Publishes targeted responses to `APK.audio/Yo/chat/reply`.
 
 #### 2. Audio Outputs / Voice Synthesis TTS (`100_Outputs_Audio`)
-- **Voice Plugin Hub (`VoiceSynthPluginHub`)**: Invokes registered TTS engine plugins (such as `ToneWavSynthesizer`) to synthesize PCM/WAV speech buffers from text responses.
+- **Voice Plugin Hub (`VoiceSynthPluginHub`)**: Invokes the registered plugin — today only `ToneWavSynthesizer`, which renders a 16 kHz warbling tone whose length follows the text, not speech.
 - **Speech Audio Topic (`APK.audio/Yo/speech/audio`)**: Publishes Base64-encoded WAV PCM buffers (`SynthesizedAudioBuffer`) for direct speaker playback on hardware nodes.
 - **Speech Announcement Topics (`APK.audio/Yo/speech/say` & `APK.audio/Yo/announce`)**: Publishes `YoSpeechPayload` structured JSON metadata (text, speaker, voice pitch, rate, alert status) for WebSpeech and client-side TTS engines.
 - **Big Alarm Siren Beacon (`APK.audio/Yo/alarm`)**: Generates sweeping dual-tone 440Hz–880Hz audio siren buffers during SOS emergency triggers.
@@ -126,10 +125,7 @@ pub struct YoSpeechPayload {
 
 ---
 
-## 5. Verification & Parity Matrix
+## 5. Verification
 
-The `APK:Yo/SRC` codebase maintains 100% Rust execution and 1:1 specification parity:
-
-- **Cargo Test Suite**: 69 Rust unit tests passing (`cargo test`).
-- **Cargo Compiler**: 0 errors, 0 warnings (`cargo check`).
-- **Specification Parity**: `python3 stage_parity.py --self-tests` verifies constant and behavior parity across all stages.
+- **Cargo Test Suite**: 72 Rust tests passing (`cargo test` in `SRC/`, 2026-10-30).
+- There is no Python half and no `stage_parity.py` any more; the stage contracts are the Rust module headers and each stage folder's `README.md`.

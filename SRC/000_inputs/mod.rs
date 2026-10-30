@@ -38,7 +38,7 @@ pub const INGEST_TOPICS: &[&str] = &[
     VOICE_CAPTURE_TOPIC,
 ];
 
-/// Default WebSocket bind. `main.rs` overrides the port from `YO_WS_PORT`.
+/// Default WebSocket bind. `main.rs` overrides the port from `WS_PORT`.
 pub const WS_BIND_DEFAULT: &str = "0.0.0.0:8080";
 
 /// Session scope used when the payload names no room.

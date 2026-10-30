@@ -19,22 +19,21 @@ COPY Cargo.lock Cargo.lock
 
 # NO DEPENDENCY-CACHE LAYER, and its absence is deliberate. There was one — a
 # dummy src/main.rs built first to warm the cache — and it could not do its job
-# here: the real crate is six stage folders the dummy layer never saw, so the
+# here: the real crate is seven stage folders the dummy layer never saw, so the
 # warm build compiled an empty main and the real build failed one step further
 # down with the trick standing between the reader and the reason. If this build
 # gets slow, the fix is a cache mount, not a fake crate.
 
-# ⚠️ `src/` IS NOT THE SOURCE. src/main.rs mounts all six stages with
-#    `#[path = "../NN_Stage_Name/mod.rs"]`, so the stage folders are compilation
+# ⚠️ `src/` IS NOT THE SOURCE. src/main.rs mounts all seven stages with
+#    `#[path = "../NNN_stage_name/mod.rs"]`, so the stage folders are compilation
 #    units BESIDE src/ rather than inside it, and a context copying only `src`
 #    cannot compile at all:
-#      error: couldn't read `src/../01_User_Interface_and_Input_Collection/mod.rs`
-#    Six explicit lines rather than a wildcard: `COPY 0*/ ./` FLATTENS its
+#      error: couldn't read `src/../000_inputs/mod.rs`
+#    Explicit lines rather than a wildcard: `COPY 0*/ ./` FLATTENS its
 #    sources and would lose the very folder names #[path] names.
-# The stage folders also carry a handler.py and a README.md each. Both ride into
-# the BUILDER and neither reaches the runtime image, which copies one file. The
-# Python half is the readable statement of each stage contract, held against the
-# Rust by SRC/stage_parity.py; it is not something the container runs.
+# Most stage folders also carry a README.md (and 010 its nlp_fixtures.json).
+# They ride into the BUILDER and none reaches the runtime image, which copies
+# one file. `www` is copied because web_ui.rs compiles it in with include_str!.
 COPY src src
 COPY www www
 COPY 000_inputs 000_inputs
