@@ -7,5 +7,5 @@ The principles this code keeps, each pointed at the code that keeps it.
 <!-- wiki:index -->
 | Page | What |
 |---|---|
-| [AI Intent/](AI%20Intent/) | folder |
+| [PRINCIPLES.md](PRINCIPLES.md) | Principles — CONTROL.YoControl |
 <!-- /wiki:index -->
