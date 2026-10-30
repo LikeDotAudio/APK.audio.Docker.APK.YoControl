@@ -9,15 +9,22 @@
 FROM rust:1.94-bookworm AS builder
 
 # THE CONTEXT IS THE MONOREPO ROOT (compose `context: ../../../..`), because the
-# crate depends on `apkaudio-contracts` by path (`../../../../contracts/rust`,
-# LOOSE-control-yocontrol-main). Both are copied to the paths they have in a
-# checkout, so that relative path resolves here exactly as it does there. The
-# root .dockerignore trims the context (target/, node_modules, .git).
+# crate depends by path on `apkaudio-contracts` and on `apk-plugin-runner`
+# (LOOSE-control-yocontrol-apkyo-is-not). Each is copied to the path it has in
+# a checkout, so the relative paths resolve here exactly as they do there.
+# Contracts land at `NODE.BareMetal/SRC/contracts` — in a checkout a symlink to
+# the root's contracts/ — because that is the one spelling the runner uses and
+# cargo keys a path package by its lexical path. The runner says
+# `workspace = ".."`, so its workspace manifest comes too (the
+# DATATYPE.wireless.CSV worker image does the same). The root .dockerignore
+# trims the context (target/, node_modules, .git).
 WORKDIR /build
-COPY ["contracts/rust", "contracts/rust"]
+COPY ["contracts/rust",   "PODS/POD.THICK/NODE.BareMetal/SRC/contracts/rust"]
 # The crate include_str!s its tokens (`../../tokens/brand.json`), as the plugin
 # image's Dockerfile copies them beside it.
-COPY ["contracts/tokens", "contracts/tokens"]
+COPY ["contracts/tokens", "PODS/POD.THICK/NODE.BareMetal/SRC/contracts/tokens"]
+COPY ["PODS/POD.THICK/DISCOVERY.Engine/SRC/Cargo.toml", "PODS/POD.THICK/DISCOVERY.Engine/SRC/Cargo.toml"]
+COPY ["PODS/POD.THICK/DISCOVERY.Engine/SRC/RUNNER",     "PODS/POD.THICK/DISCOVERY.Engine/SRC/RUNNER"]
 
 # The manifest AND THE LOCK. Without Cargo.lock in the context the builder
 # re-resolves every dependency at image build time, so the committed lock
@@ -51,6 +58,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 COPY --from=builder /build/PODS/POD.THIN/CONTROL.YoControl/SRC/target/release/apk-yo /usr/local/bin/apk-yo
+# The runner's health probe: is the tick's timestamp in /tmp recent.
+COPY --from=builder /build/PODS/POD.THIN/CONTROL.YoControl/SRC/target/release/apk-plugin-health /usr/local/bin/apk-plugin-health
 
 ENV RUST_LOG=info \
     MQTT_HOST=localhost \

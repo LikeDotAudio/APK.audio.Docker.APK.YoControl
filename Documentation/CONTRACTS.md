@@ -22,8 +22,11 @@ APK.audio/System/Protocols/<module>/outgoing/{command,…}        bus → module
 | `APK.audio/System/Protocols/yo/incoming/state` | yes | `listening` on every connect; the Last Will is `unavailable` |
 | `APK.audio/System/Protocols/yo/incoming/detail` | yes | the WebSocket port and chat topics; or why a voice capture went unanswered |
 
-It answers no `outgoing/*` leaf (no `selftest_run`, no `api_get`) and publishes no
-`incoming/api` description: it is not on `apk-plugin-runner`.
+Since LOOSE-control-yocontrol-apkyo-is-not it is on `apk-plugin-runner`, which adds,
+under the same token: `outgoing/selftest` (engage) and `outgoing/selftest_run` answered
+with `incoming/selftest_result` / `selftest_report` (`SRC/src/self_test.rs`, all
+`Depth::Own`), `outgoing/api_get` and the retained `incoming/api` description (`kind`
+`agent`), `incoming/telemetry`, and the retained `System/Protocols/yo/{config,status}`.
 
 ## Chat, speech and alarm topics
 

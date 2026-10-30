@@ -1,4 +1,5 @@
 mod chat_engine;
+mod self_test;
 mod voice_hub;
 mod web_ui;
 
@@ -216,14 +217,51 @@ async fn answer(
     let _ = client.publish(GLOBAL_CHAT_TOPIC, QoS::AtLeastOnce, false, reply_str).await;
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+/// ON apk-plugin-runner (LOOSE-control-yocontrol-apkyo-is-not). The runner owns
+/// what every container here does once: the retained config and `incoming/api`
+/// self-description, the `outgoing/selftest_run` door ([`self_test`]), the
+/// telemetry tick and health file, the watchdog and the SIGTERM exit. The chat
+/// loop below is its one agent; it returning (a failed bind) or wedging (no
+/// [`apk_plugin_runner::tick`] for `APK_PLUGIN_STALL_SECS`) ends the process.
+fn main() {
+    apk_plugin_runner::stamp!();
+    apk_plugin_runner::stamp_plugin_kind("agent");
+    if let Some(code) = apk_plugin_runner::answer_arguments(std::env::args().skip(1), &[MODULE], &["chat"]) {
+        std::process::exit(code);
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
+    apk_plugin_runner::serve(
+        apk_plugin_runner::Plugin {
+            token: MODULE,
+            config_ini: self_test::CONFIG_INI,
+            self_test: self_test::self_test_json,
+        },
+        vec![("chat", Box::new(|_host: String, _port: u16| run_chat()) as Box<dyn FnOnce(String, u16) + Send>)],
+    )
+}
+
+/// The agent the runner starts: a tokio runtime around [`chat_main`]. It
+/// returns only when the chat loop cannot run, which the runner turns into a
+/// non-zero exit.
+fn run_chat() {
+    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => {
+            error!("no tokio runtime: {e}");
+            return;
+        }
+    };
+    if let Err(e) = runtime.block_on(chat_main()) {
+        error!("apk-yo chat loop ended: {e:#}");
+    }
+}
+
+async fn chat_main() -> Result<()> {
 
     let mqtt_host = env::var("MQTT_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let mqtt_port: u16 = env::var("MQTT_PORT")
@@ -412,7 +450,12 @@ async fn main() -> Result<()> {
     let presence_seat = format!("{}{}", PRESENCE_PREFIX, client_id);
 
     loop {
-        match eventloop.poll().await {
+        let polled = eventloop.poll().await;
+        // Every return of the poll is the loop making progress — the keep-alive
+        // pings alone return one every 15 s — so the runner's stall clock moves
+        // even while the broker is down and only a wedged loop stops it.
+        apk_plugin_runner::tick();
+        match polled {
             Ok(Event::Incoming(Packet::ConnAck(_))) => {
                 // EVERY (RE)CONNECT: a clean session forgets subscriptions, so
                 // they are made here, against the two declared lists, and the

@@ -24,10 +24,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "apk-plugin-runner"
+version = "0.1.0"
+dependencies = [
+ "apkaudio-contracts",
+ "libc",
+ "rumqttc",
+ "serde_json",
+]
+
+[[package]]
 name = "apk-yo"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "apk-plugin-runner",
  "apkaudio-contracts",
  "futures-util",
  "rumqttc",

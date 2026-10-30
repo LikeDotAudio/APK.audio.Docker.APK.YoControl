@@ -13,7 +13,7 @@ Cleans, tokenizes, redacts sensitive data (PII), recognizes intent classes, and 
 |---|---|
 | `clean_text` | Normalized text with every recognized PII shape masked. Best effort over the list below — **not** a PII boundary. |
 | `intent` | One of `alarm` · `audio_control` · `system_status` · `greeting` · `general_query`. **A contract string** — Stage 4 keys its tool registry on it. |
-| `entities` | `date` · `time` · `channel` · `gain_db` · `percent` · `frequency_hz` · `frequency_khz` · `device_id` · `location`, when the sentence carries them. |
+| `entities` | `date` · `time` · `channel` · `gain_db` · `percent` · `frequency_hz` · `frequency_khz` · `device_id` · `location` · `control` (the first control word said — `fader`, `gain`, `mute`, …; Stage 4 hands it to `cepo.command` as `command`), when the sentence carries them. |
 
 `analyze()` returns the same thing plus the working — the lower-cased `tokens` and the
 sorted `redactions` list — for callers that want to see what was masked. It is a separate

@@ -18,4 +18,25 @@ anyhow = "1.0"
 # Yo/ topic family (`topics::yo_*`, which the stage constants are tested
 # against) and broker credentials. By path, like every Rust agent here; the
 # Docker build therefore takes the monorepo root as its context.
-apkaudio-contracts = { path = "../../../../contracts/rust" }
+#
+# BY THE SAME LEXICAL PATH THE RUNNER USES (`…/NODE.BareMetal/SRC/contracts/
+# rust`, a symlink to the root's contracts/). Cargo keys a path package by its
+# path, so the old `../../../../contracts/rust` beside the runner's spelling
+# would be two apkaudio-contracts and a package collision.
+apkaudio-contracts = { path = "../../../POD.THICK/NODE.BareMetal/SRC/contracts/rust" }
+# The plugin runner every THICK plugin and worker links: config publish, last
+# will, telemetry, `outgoing/selftest_run`, retained `incoming/api`, watchdog
+# (LOOSE-control-yocontrol-apkyo-is-not). src/main.rs hands it the chat loop
+# as its one agent.
+apk-plugin-runner = { path = "../../../POD.THICK/DISCOVERY.Engine/SRC/RUNNER" }
+
+[[bin]]
+name = "apk-yo"
+path = "src/main.rs"
+
+# The runner's container health probe, compiled from the runner's own source
+# (a dependency's binaries are not built for a dependent): it reads the
+# timestamp the runner's tick writes into /tmp.
+[[bin]]
+name = "apk-plugin-health"
+path = "../../../POD.THICK/DISCOVERY.Engine/SRC/RUNNER/src/bin/apk-plugin-health.rs"

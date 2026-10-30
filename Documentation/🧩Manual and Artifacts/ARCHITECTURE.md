@@ -8,19 +8,22 @@
   `APK.audio/Gui/Chat/Message`, or on `APK.audio/Yo/chat/input/<room>`. Slash commands: `/yo /ping /say /time
   /alarm /help /status /room /history /clear`.
 - Debug page: `http://<host>:8150/` (compiled in from `SRC/www/`).
-- Liveness: `APK.audio/System/Protocols/yo/incoming/state` (retained) and `APK.audio/Yo/status` (every 10 s).
+- Liveness: `APK.audio/System/Protocols/yo/incoming/state` (retained), `incoming/telemetry` (runner, 15 s) and `APK.audio/Yo/status` (every 10 s).
+- Self test: publish `engaged` to `APK.audio/System/Protocols/yo/outgoing/selftest`, then `self` to `outgoing/selftest_run`; the report lands on `incoming/selftest_report`. The retained description is `incoming/api`.
 - Topic table: [CONTRACTS.md](../CONTRACTS.md). Stage specification: [000_INPUT_100_OUTPUT_RUST_ARCHITECTURE.md](../000_INPUT_100_OUTPUT_RUST_ARCHITECTURE.md).
 
 ## Inside
 
 ```
-main (SRC/src/main.rs)
-  env MQTT_HOST/PORT, WS_PORT (8150), MQTT_CLIENT_ID
-  bind WS_PORT ──fail──▶ exit 1
+main (SRC/src/main.rs) → apk_plugin_runner::serve(token yo, config.ini, self_test::self_test_json)
+  runner: config + incoming/api retained, selftest door, telemetry + health file, watchdog, SIGTERM
+  agent "chat" = run_chat → tokio runtime → chat_main:
+  env MQTT_HOST/PORT, WS_PORT (8150), MQTT_CLIENT_ID, APK_YO_HISTORY_DIR
+  bind WS_PORT ──fail──▶ agent returns ──▶ runner exits 70
   MQTT: credentials, Last Will yo/incoming/state=unavailable, 4 MiB packets
   task: WebSocket server ── frame → YoChatEngine::process_message → WS broadcast + Global Chat
   task: heartbeat → Yo/status every 10 s
-  event loop:
+  event loop (every poll ticks the runner's stall clock):
     ConnAck  → subscribe INGEST_TOPICS + WATCH_TOPICS; state=listening, detail; presence seat
     Presence/+   → connected-devices map
     Discovery/#  → connected-devices map
@@ -33,14 +36,15 @@ answer(): process_message → publish_all(publications)
   else            → tone WAV on Yo/speech/audio, Yo/speech/say, Yo/announce
   reply on Gui/Chat/Message + WS
 YoChatEngine (src/chat_engine.rs): slash commands, alert words, "yo" → itself; else run_pipeline
-run_pipeline: 000 inputs → 010 NLP → 020 context (5 turns) → 030 plan → 040 tools (skip CMD_*) → 050 reply
+run_pipeline: 000 inputs → 010 NLP → 020 context (5 turns) → 030 plan → 040 tools (skip CMD_*; cepo.command runs) → 050 reply
 ```
 
 | Path (under `SRC/`) | Owns |
 |---|---|
 | `src/main.rs` | transport: MQTT, WebSocket, mailbox, dispatch, `run_pipeline` |
-| `src/chat_engine.rs` | rooms, history, literal command matcher |
+| `src/chat_engine.rs` | rooms, history (kept per room in `APK_YO_HISTORY_DIR`), literal command matcher |
+| `src/self_test.rs` | the self test the runner answers `selftest_run` with |
 | `src/voice_hub.rs` | `ToneWavSynthesizer`: a tone WAV whose length follows the text, and the siren |
 | `src/web_ui.rs`, `www/` | the debug page |
 | `000_inputs/` … `050_core_reasoning_and_response_llm/`, `100_outputs/` | the stages, `#[path]`-mounted; each has a README |
-| `config.ini` | a description for readers; nothing reads it |
+| `config.ini` | compiled in; published by the runner, `[yo]` names the module |

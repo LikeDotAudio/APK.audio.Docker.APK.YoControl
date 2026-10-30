@@ -75,7 +75,7 @@ Between `000_Input` and `100_Outputs`, the request flows through five Rust proce
 
 - **`010_preprocessing_and_nlp`**: Normalizes whitespace, detects SOS/Alarm triggers, scrubs PII, and extracts intent entities.
 - **`020_context_assembly_and_rag`**: Assembles per-room chat history (`YoChatEngine` 5-turn sliding window) and retrieves chunks from a built-in knowledge base (`KnowledgeBase::builtin()`).
-- **`030_orchestration_and_decision_engine`**: Matches intent to executable tools (`CMD_BIG_ALARM`, `CMD_CEPO_RACK`, `CMD_BUS_YO_ECHO`, `CMD_DB_QUERY`) and generates sequence plans.
+- **`030_orchestration_and_decision_engine`**: Matches intent to executable tools (`CMD_BIG_ALARM`, `cepo.command`, `CMD_SAY`, `CMD_DB_QUERY`) and generates sequence plans.
 - **`040_tool_execution_and_integration`**: Admits the whitelisted tools `voice.speak`, `voice.alarm_siren`, `voice.select_plugin`, `cepo.command`, `cepo.status`, `bus.broadcast` and returns the MQTT publications each wants sent. `src/main.rs` does not publish them, so no tool reaches hardware today; `CMD_*` steps are left to the command dispatcher in `main.rs`.
 - **`050_core_reasoning_and_response_llm`**: Builds the LLM prompt and produces the reply with `llm_generate`, a deterministic placeholder — no model is called.
 

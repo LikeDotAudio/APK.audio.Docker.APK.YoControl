@@ -13,20 +13,24 @@ ordered, never-empty list of `ExecutionPlan` values.
 
 ## The tool registry
 
-`ToolRegistry::default_registry()` declares the four system tool handlers. `handler` is the
-crate's existing `CMD_*` command-action vocabulary from `src/chat_engine.rs`, not a new name.
+`ToolRegistry::default_registry()` declares the four system tool handlers. A `handler` is the
+crate's existing `CMD_*` command-action vocabulary from `src/chat_engine.rs`, except CEPO Rack
+Control's, which is Stage 5's own `cepo.command`; its parameters are read off Stage 2's entities
+under the names `parameter_sources` gives (`unit` ← `device_id`, `command` ← `control`,
+`value` ← `gain_db`, optional).
 
 | Tool | Handler | Intents | Required parameters |
 |---|---|---|---|
 | Voice Synth | `CMD_SAY` | `voice_synth`, `speak` | `text` |
-| CEPO Rack Control | `CMD_CEPO_RACK` | `audio_control`, `rack_control` | `target`, `value` |
+| CEPO Rack Control | `cepo.command` | `audio_control`, `rack_control` | `unit`, `command` (`value` optional) |
 | Big Alarm | `CMD_BIG_ALARM` | `alarm`, `sos` | — |
 | Database Query | `CMD_DB_QUERY` | `database_query`, `lookup` | `query` |
 
 Stage 2's `predict_intent` emits four intents today — `greeting`, `alarm`, `audio_control`,
 `general_query` — so only Big Alarm and CEPO Rack Control resolve from the built-in NLP.
-`src/main.rs` dispatches `CMD_BIG_ALARM` and `CMD_SAY`; `CMD_CEPO_RACK` and `CMD_DB_QUERY` are
-declared here and dispatched nowhere yet.
+`src/main.rs` dispatches `CMD_BIG_ALARM` and `CMD_SAY`; `cepo.command` runs in Stage 5 and its
+publication is sent by `publish_all` ("mute Rack-12" → `APK.audio/Cepo/Rack-12/mute/Set`);
+`CMD_DB_QUERY` is declared here and dispatched nowhere yet.
 
 ## Routing rules
 

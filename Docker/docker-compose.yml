@@ -39,6 +39,16 @@ services:
         source: apk-yo-state
         target: /state
     network_mode: host
+    healthcheck:
+      # apk-plugin-runner's probe: the timestamp its tick writes into /tmp.
+      # The runner restarts a wedged chat loop itself (no tick for
+      # APK_PLUGIN_STALL_SECS); this tells `docker ps` the same thing.
+      test: ["CMD", "apk-plugin-health"]
+      interval: 60s
+      start_interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
 
 # LOGGER STORAGE — owned by DATABSE:volume:Log STORAGE, which must be up first.
 volumes:
