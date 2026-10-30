@@ -4,7 +4,7 @@ Is `CONTROL.YoControl` deployed? Written by `.apk.scripts/smoke.py` from the mod
 
 ← [Wiki home](../README.md)
 
-**❌ FAIL** — 1/2 checks, since 2026-10-30 12:50 EDT
+**❌ FAIL** — 1/2 checks, since 2026-10-30 12:51 EDT
 
 | Check | Target | Result | Detail |
 |---|---|---|---|
@@ -13,4 +13,4 @@ Is `CONTROL.YoControl` deployed? Written by `.apk.scripts/smoke.py` from the mod
 
 Re-run: `python3 .apk.scripts/smoke.py PODS/POD.THIN/CONTROL.YoControl`
 
-<!-- smoke:sig fbbad542d736 since 2026-10-30 12:50 EDT -->
+<!-- smoke:sig 3c6b90814293 since 2026-10-30 12:51 EDT -->
