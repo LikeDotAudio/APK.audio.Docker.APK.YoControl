@@ -23,8 +23,13 @@ services:
       - MQTT_PORT=${MQTT_PORT:-1883}
       - WS_PORT=${WS_PORT:-8150}
       - MQTT_CLIENT_ID=apk-yo-ws-chat-hub
+      # BROKER AUTH (WB-04): main.rs asks apkaudio_contracts::broker_auth::
+      # credentials(), which reads these two. Empty = anonymous, as before; a
+      # bench with the operator overlay sets them in the shell/.env.
+      - APK_MQTT_USERNAME=${APK_MQTT_USERNAME:-}
+      - APK_MQTT_PASSWORD=${APK_MQTT_PASSWORD:-}
       # NO TOPIC_* HERE: apk-yo reads only MQTT_HOST/MQTT_PORT/WS_PORT/
-      # MQTT_CLIENT_ID. Its topics are compiled constants in SRC/000_inputs and
+      # MQTT_CLIENT_ID (+ the APK_MQTT_* auth pair). Its topics are compiled constants in SRC/000_inputs and
       # SRC/100_outputs, declared in contracts/src/topics/tree.ts (yo*).
       # LOGGER STORAGE: this container's folder on the bench-wide log volume.
       - APKAUDIO_LOG_DIR=/logs/apk-yo
