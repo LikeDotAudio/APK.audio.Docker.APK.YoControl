@@ -27,9 +27,9 @@ pub const CHAT_INPUT_PREFIX: &str = "APK.audio/Yo/chat/input/";
 ///
 /// THE CRATE'S ONE SPELLING of every `Gui/Chat/` topic is here (message,
 /// presence, SOS); stage 100 and stage 050 re-export these, they do not
-/// repeat them. Each is held to `apkaudio_contracts::topics` (`GUI_ROOT`,
-/// `gui_seat`) by `gui_chat_topics_are_the_contracts` below — sdk-v0.5 has no
-/// `gui_chat_*` builders yet; at the next SDK tag the test can name them.
+/// repeat them. Each is held to `apkaudio_contracts::topics`' own Gui/Chat
+/// builders (`gui_chat_message`, `gui_chat_presence`, `gui_chat_sos`, sdk-v0.7)
+/// by `gui_chat_topics_are_the_contracts` below.
 pub const GLOBAL_CHAT_TOPIC: &str = "APK.audio/Gui/Chat/Message";
 /// Raw voice capture buffers handed to YO for processing.
 pub const VOICE_CAPTURE_TOPIC: &str = "APK.audio/Yo/voice/capture";
@@ -545,10 +545,11 @@ mod tests {
     /// The Gui/Chat topics are the contract's Gui family, not a private spelling.
     #[test]
     fn gui_chat_topics_are_the_contracts() {
-        use apkaudio_contracts::topics::{gui_seat, GUI_ROOT};
-        assert_eq!(GLOBAL_CHAT_TOPIC, format!("{GUI_ROOT}/Chat/Message"));
-        assert_eq!(format!("{PRESENCE_PREFIX}cgvx9d6lrzv"), gui_seat(&["Chat"], "Presence", "cgvx9d6lrzv").unwrap());
-        assert_eq!(format!("{SOS_PREFIX}pump-3"), gui_seat(&["Chat"], "SOS", "pump-3").unwrap());
+        use apkaudio_contracts::topics::{gui_chat_message, gui_chat_presence, gui_chat_presence_wildcard, gui_chat_sos};
+        assert_eq!(GLOBAL_CHAT_TOPIC, gui_chat_message());
+        assert_eq!(format!("{PRESENCE_PREFIX}cgvx9d6lrzv"), gui_chat_presence("cgvx9d6lrzv").unwrap());
+        assert_eq!(WATCH_TOPICS[0], gui_chat_presence_wildcard());
+        assert_eq!(format!("{SOS_PREFIX}pump-3"), gui_chat_sos("pump-3").unwrap());
     }
 
     #[test]

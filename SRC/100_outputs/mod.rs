@@ -211,7 +211,7 @@ mod tests {
         assert_eq!(ALARM_TOPIC, topics::yo_alarm());
         assert_eq!(STATUS_TOPIC, topics::yo_status());
         assert_eq!(ECHO_TOPIC, topics::yo_echo());
-        assert_eq!(SOS_YO_TOPIC, topics::gui_seat(&["Chat"], "SOS", "YO_BIG_ALARM").unwrap());
+        assert_eq!(SOS_YO_TOPIC, topics::gui_chat_sos("YO_BIG_ALARM").unwrap());
         assert!(SOS_YO_TOPIC.starts_with(crate::user_interface_input::SOS_PREFIX));
     }
 

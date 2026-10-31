@@ -9,7 +9,7 @@
 FROM rust:1.94-bookworm AS builder
 
 # THE CONTEXT IS THIS REPOSITORY (compose `context: ..`). The runner and the
-# contracts come from APK.plugin.SDK by tag (`SRC/Cargo.toml`, `sdk-v0.5`),
+# contracts come from APK.plugin.SDK by the tag `SRC/Cargo.toml` pins,
 # fetched by cargo like any crates.io dependency, so nothing from another
 # repository is copied in and `git archive HEAD` of this repo builds the image.
 WORKDIR /build
