@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Source** | this repo, https://github.com/LikeDotAudio/APK.audio.Docker.APK.YoControl.git, submodule at `PODS/POD.THIN/CONTROL.YoControl`; crate `apk-yo` with its own `Cargo.lock`, taking `apkaudio-contracts` and `apk-plugin-runner` from APK.plugin.SDK by tag `sdk-v0.5` (as the plugins do) |
+| **Source** | this repo, https://github.com/LikeDotAudio/APK.audio.Docker.APK.YoControl.git, submodule at `PODS/POD.THIN/CONTROL.YoControl`; crate `apk-yo` with its own `Cargo.lock`, taking `apkaudio-contracts` and `apk-plugin-runner` from APK.plugin.SDK by tag `sdk-v0.7` (as the plugins do) |
 | **Built by** | `Docker/Dockerfile` with this repository as context (`Docker/docker-compose.yml` `context: ..`, `.dockerignore`): copies `SRC/` only; `cargo build --release --locked` plus `cargo build --release --locked -p apk-plugin-runner --bin apk-plugin-health` (the runner's probe, same lock) on `rust:1.94-bookworm`, runtime `debian:bookworm-slim` with `apk-yo` and `apk-plugin-health` |
 | **Container** | `apk-yo`, `network_mode: host`, `restart: unless-stopped`, logs on the `apk-audio-logs` volume (`/logs/apk-yo`), room histories on the `apk-yo-state` volume (`/state/history`), healthcheck `apk-plugin-health` |
 | **Lands** | the node it is brought up on: the pod broker only. No port unless the bench sets `WS_PORT` (8150 by convention: WebSocket + debug page). No public URL |
@@ -12,7 +12,7 @@
 
 ```bash
 cd PODS/POD.THIN/CONTROL.YoControl/SRC
-cargo test --locked   # 85 tests, no broker (the same check .github/workflows/ci.yml runs via the SDK's plugin-ci.yml@sdk-v0.5)
+cargo test --locked   # 85 tests, no broker (the same check .github/workflows/ci.yml runs via the SDK's plugin-ci.yml@sdk-v0.7)
 ```
 
 A bus check by hand: run `apk-yo` against a private `mosquitto` on a spare port and publish to
@@ -33,3 +33,4 @@ A bus check by hand: run `apk-yo` against a private `mosquitto` on a spare port 
 - **One Gui/Chat spelling, held to the contract** — `GLOBAL_CHAT_TOPIC`, `PRESENCE_PREFIX`, `SOS_PREFIX` live only in `000_inputs/mod.rs`; stage 100 re-exports them, stage 050's `TOPIC_GLOBAL_CHAT`/`TOPIC_SPEECH_SAY` copies are gone (it imports stage 1's and stage 100's). `gui_chat_topics_are_the_contracts` checks them against `apkaudio_contracts::topics::{GUI_ROOT, gui_seat}` (sdk-v0.5 has no `gui_chat_*` builders; name them at the next SDK tag), and `SOS_YO_TOPIC` against `gui_seat`.
 - **Chat payloads built in stage 100, shapes pinned** — the presence seat (`format_presence_seat`), the WebSocket reply (`format_ws_chat_reply`) and YO's SOS (`format_yo_sos`) moved out of `src/main.rs`; tests `a_chat_reply_has_the_fields_the_os_chat_reads` and `a_presence_seat_has_the_fields_the_os_roster_reads` pin what `OS/Apps/Chat/room/chat-room.js` reads (kind/clientId/from{id,name,service,admin}/text/at; seat clientId/name/service/admin/state).
 - **CI** — `.github/workflows/ci.yml` calls the SDK's `plugin-ci.yml@sdk-v0.5` (cargo test of `SRC/` on its own, clippy report, api shape, compose config); local single command `cd SRC && cargo test --locked`.
+- **SDK tag `sdk-v0.7`** (9ea3ee4 → 466cb5a) — `SRC/Cargo.toml`, `Cargo.lock` and `.github/workflows/ci.yml` (`plugin-ci.yml@sdk-v0.7`). v0.7 has the `gui_chat_*` builders (`gui_chat_message`, `gui_chat_presence`); `gui_chat_topics_are_the_contracts` does not use them yet. Verified 2026-10-31: `git archive HEAD`, extracted alone, `cd SRC && cargo test` 85 passed.
