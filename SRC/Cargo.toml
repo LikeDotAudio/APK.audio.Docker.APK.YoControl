@@ -24,8 +24,8 @@ anyhow = "1.0"
 # No `.cargo/config.toml` patch on purpose: this crate is in no workspace, and
 # a local path patch would rewrite Cargo.lock to path packages the image's
 # `--locked` build cannot have. A newer contract reaches it at the next tag.
-apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.5" }
-apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.5" }
+apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.6" }
+apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.6" }
 
 [[bin]]
 name = "apk-yo"
