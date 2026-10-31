@@ -19,6 +19,9 @@ services:
     # in the shell/.env (not 8080, Storage-Portal's). A failed bind exits the
     # process, so `restart: unless-stopped` acts on it.
     environment:
+      # THE POD incoming/api reports (PLAN-3430.01): the image builds its SRC/ outside
+      # a POD. path, so say where this service runs.
+      - APK_POD=POD.THIN
       - RUST_LOG=info
       - MQTT_HOST=${MQTT_HOST:-localhost}
       - MQTT_PORT=${MQTT_PORT:-1883}
