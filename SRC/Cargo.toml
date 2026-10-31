@@ -14,29 +14,24 @@ serde_json = "1.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1.0"
-# The bus contract: the module mailbox (`baremetal_io::module_incoming`), the
-# Yo/ topic family (`topics::yo_*`, which the stage constants are tested
-# against) and broker credentials. By path, like every Rust agent here; the
-# Docker build therefore takes the monorepo root as its context.
-#
-# BY THE SAME LEXICAL PATH THE RUNNER USES (`…/NODE.BareMetal/SRC/contracts/
-# rust`, a symlink to the root's contracts/). Cargo keys a path package by its
-# path, so the old `../../../../contracts/rust` beside the runner's spelling
-# would be two apkaudio-contracts and a package collision.
-apkaudio-contracts = { path = "../../../POD.THICK/NODE.BareMetal/SRC/contracts/rust" }
-# The plugin runner every THICK plugin and worker links: config publish, last
-# will, telemetry, `outgoing/selftest_run`, retained `incoming/api`, watchdog
-# (LOOSE-control-yocontrol-apkyo-is-not). src/main.rs hands it the chat loop
-# as its one agent.
-apk-plugin-runner = { path = "../../../POD.THICK/DISCOVERY.Engine/SRC/RUNNER" }
+# The bus contract (the module mailbox `baremetal_io::module_incoming`, the
+# Yo/ and Gui/ topic builders the stage constants are tested against, broker
+# credentials) and the plugin runner every THICK plugin links (config publish,
+# last will, telemetry, `outgoing/selftest_run`, retained `incoming/api`,
+# watchdog). BOTH FROM APK.plugin.SDK BY TAG, exactly as the plugins name them
+# (PLUGIN.SAP, PLUGIN.SQL): `git archive HEAD` of this repository builds with
+# nothing around it, and the image's build context is this repository alone.
+# No `.cargo/config.toml` patch on purpose: this crate is in no workspace, and
+# a local path patch would rewrite Cargo.lock to path packages the image's
+# `--locked` build cannot have. A newer contract reaches it at the next tag.
+apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.5" }
+apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.5" }
 
 [[bin]]
 name = "apk-yo"
 path = "src/main.rs"
 
-# The runner's container health probe, compiled from the runner's own source
-# (a dependency's binaries are not built for a dependent): it reads the
-# timestamp the runner's tick writes into /tmp.
-[[bin]]
-name = "apk-plugin-health"
-path = "../../../POD.THICK/DISCOVERY.Engine/SRC/RUNNER/src/bin/apk-plugin-health.rs"
+# The runner's container health probe is the runner's own binary. A
+# dependency's binaries are not built for a dependent, so the image builds it
+# by name from the same locked resolution:
+#   cargo build --release --locked -p apk-plugin-runner --bin apk-plugin-health

@@ -24,6 +24,12 @@ use serde::{Deserialize, Serialize};
 /// Prefix of the per-room chat input topics. Wildcarded as `.../#` on subscribe.
 pub const CHAT_INPUT_PREFIX: &str = "APK.audio/Yo/chat/input/";
 /// The one global chat topic every GUI seat publishes into.
+///
+/// THE CRATE'S ONE SPELLING of every `Gui/Chat/` topic is here (message,
+/// presence, SOS); stage 100 and stage 050 re-export these, they do not
+/// repeat them. Each is held to `apkaudio_contracts::topics` (`GUI_ROOT`,
+/// `gui_seat`) by `gui_chat_topics_are_the_contracts` below — sdk-v0.5 has no
+/// `gui_chat_*` builders yet; at the next SDK tag the test can name them.
 pub const GLOBAL_CHAT_TOPIC: &str = "APK.audio/Gui/Chat/Message";
 /// Raw voice capture buffers handed to YO for processing.
 pub const VOICE_CAPTURE_TOPIC: &str = "APK.audio/Yo/voice/capture";
@@ -56,12 +62,27 @@ pub const WATCH_TOPICS: &[&str] = &[
     "APK.audio/Gui/Chat/SOS/#",
 ];
 
-/// The WebSocket / debug-page port when `WS_PORT` is unset. Not 8080: with host
-/// networking that is Storage-Portal's published port, and the second to bind
-/// it loses.
+/// The port a bench uses when it opts into the WebSocket / debug page with
+/// `WS_PORT=8150`. Not 8080: with host networking that is Storage-Portal's
+/// published port, and the second to bind it loses.
+///
+/// OFF UNLESS ASKED (house rule: no port per plugin; AES67 is the one standing
+/// exception). The chat is the bus — `Gui/Chat/Message`, `Yo/chat/input/<room>`
+/// — and the OS chat app speaks only that. [`ws_port_from`] reads `WS_PORT`:
+/// unset, empty, `0` or `off` binds nothing.
 pub const WS_PORT_DEFAULT: u16 = 8150;
-/// Default WebSocket bind. `main.rs` overrides the port from `WS_PORT`.
+/// The WebSocket bind for an opted-in port.
 pub const WS_BIND_DEFAULT: &str = "0.0.0.0:8150";
+
+/// `WS_PORT` as read: `Ok(None)` = no WebSocket / debug page (the default),
+/// `Ok(Some(p))` = bind `0.0.0.0:p`, `Err` = a value that is not a port.
+pub fn ws_port_from(value: Option<&str>) -> Result<Option<u16>, String> {
+    match value.map(str::trim) {
+        None | Some("") | Some("0") => Ok(None),
+        Some(v) if v.eq_ignore_ascii_case("off") => Ok(None),
+        Some(v) => v.parse::<u16>().map(Some).map_err(|e| format!("WS_PORT={v:?}: {e}")),
+    }
+}
 
 /// Session scope used when the payload names no room.
 pub const DEFAULT_SCOPE: &str = "Global";
@@ -519,6 +540,25 @@ mod tests {
             format!("{CHAT_INPUT_PREFIX}studio-a")
         );
         assert!(INGEST_TOPICS.contains(&format!("{CHAT_INPUT_PREFIX}#").as_str()));
+    }
+
+    /// The Gui/Chat topics are the contract's Gui family, not a private spelling.
+    #[test]
+    fn gui_chat_topics_are_the_contracts() {
+        use apkaudio_contracts::topics::{gui_seat, GUI_ROOT};
+        assert_eq!(GLOBAL_CHAT_TOPIC, format!("{GUI_ROOT}/Chat/Message"));
+        assert_eq!(format!("{PRESENCE_PREFIX}cgvx9d6lrzv"), gui_seat(&["Chat"], "Presence", "cgvx9d6lrzv").unwrap());
+        assert_eq!(format!("{SOS_PREFIX}pump-3"), gui_seat(&["Chat"], "SOS", "pump-3").unwrap());
+    }
+
+    #[test]
+    fn the_websocket_port_is_off_unless_asked() {
+        assert_eq!(ws_port_from(None), Ok(None));
+        assert_eq!(ws_port_from(Some("")), Ok(None));
+        assert_eq!(ws_port_from(Some("0")), Ok(None));
+        assert_eq!(ws_port_from(Some("OFF")), Ok(None));
+        assert_eq!(ws_port_from(Some("8150")), Ok(Some(WS_PORT_DEFAULT)));
+        assert!(ws_port_from(Some("eighty")).is_err());
     }
 
     #[test]

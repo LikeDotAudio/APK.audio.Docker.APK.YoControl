@@ -10,10 +10,9 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Topic for Global Chat response publication
-pub const GLOBAL_CHAT_TOPIC: &str = "APK.audio/Gui/Chat/Message";
-/// Retained presence topic prefix
-pub const PRESENCE_PREFIX: &str = "APK.audio/Gui/Chat/Presence/";
+/// Global Chat and the presence seats: stage 1's constants, the crate's one
+/// spelling of the Gui/Chat family (tested against the contract there).
+pub use crate::user_interface_input::{GLOBAL_CHAT_TOPIC, PRESENCE_PREFIX};
 /// Voice speech say topic for TTS clients
 pub const SPEECH_SAY_TOPIC: &str = "APK.audio/Yo/speech/say";
 /// Voice speech audio topic for raw PCM/WAV audio buffers
@@ -91,6 +90,55 @@ pub fn format_global_chat_reply(text: &str, service_name: &str, at_ms: u64) -> S
     serde_json::to_string(&payload).unwrap_or_default()
 }
 
+/// A Global Chat reply to a WebSocket frame: the [`format_global_chat_reply`]
+/// shape plus the voice buffer and the command the turn carried, for the
+/// WebSocket clients that play it. The OS chat ignores the extra keys.
+pub fn format_ws_chat_reply(
+    text: &str,
+    is_alert: bool,
+    command_action: Option<&str>,
+    audio_pcm_base64: Option<&str>,
+    at_ms: u64,
+) -> String {
+    let service = if is_alert { "Big Alarm" } else { "Voice Synth" };
+    let mut v: serde_json::Value = serde_json::from_str(&format_global_chat_reply(text, service, at_ms)).unwrap_or_default();
+    if let Some(o) = v.as_object_mut() {
+        o.insert("audio_pcm_base64".into(), serde_json::json!(audio_pcm_base64));
+        o.insert("command_action".into(), serde_json::json!(command_action));
+        o.insert("is_alert".into(), serde_json::json!(is_alert));
+    }
+    v.to_string()
+}
+
+/// YO's own standing SOS, retained on [`SOS_YO_TOPIC`], in the shape the Chat
+/// window draws (`OS/Apps/Chat/sos/raise-sos.js`): `callerId`, who raised it
+/// (`id`/`name`/`service`/`admin`), `caller`, `level`, `text`, `at`.
+pub fn format_yo_sos(caller: &str, at_ms: u64) -> String {
+    serde_json::json!({
+        "callerId": "YO_BIG_ALARM",
+        "id": "YO",
+        "name": "YO",
+        "service": "Big Alarm",
+        "admin": true,
+        "caller": caller,
+        "level": "BIG_ALARM",
+        "text": format!("Big Alarm raised by {caller}"),
+        "at": at_ms
+    })
+    .to_string()
+}
+
+/// YO's retained seat in the Global Chat roster, `Gui/Chat/Presence/<clientId>`
+/// — the fields `OS/Apps/Chat/room/chat-room.js` keeps for a seat (`clientId`,
+/// `id`, `name`, `service`, `admin`, `state` "here"/"gone", `at`).
+pub fn format_presence_seat(client_id: &str, at_ms: u64) -> String {
+    serde_json::json!({
+        "clientId": client_id, "id": "YO", "name": "YO", "service": "Chat Agent",
+        "admin": true, "state": "here", "at": if at_ms == 0 { current_time_ms() } else { at_ms }
+    })
+    .to_string()
+}
+
 /// Format a speech speech/say JSON payload for TTS clients
 pub fn format_speech_say_payload(text: &str, is_alert: bool, at_ms: u64) -> String {
     let payload = SpeechOutputPayload {
@@ -163,8 +211,7 @@ mod tests {
         assert_eq!(ALARM_TOPIC, topics::yo_alarm());
         assert_eq!(STATUS_TOPIC, topics::yo_status());
         assert_eq!(ECHO_TOPIC, topics::yo_echo());
-        assert_eq!(GLOBAL_CHAT_TOPIC, crate::user_interface_input::GLOBAL_CHAT_TOPIC);
-        assert_eq!(PRESENCE_PREFIX, crate::user_interface_input::PRESENCE_PREFIX);
+        assert_eq!(SOS_YO_TOPIC, topics::gui_seat(&["Chat"], "SOS", "YO_BIG_ALARM").unwrap());
         assert!(SOS_YO_TOPIC.starts_with(crate::user_interface_input::SOS_PREFIX));
     }
 
@@ -184,6 +231,58 @@ mod tests {
         assert_eq!(parsed["from"]["id"], "YO");
         assert_eq!(parsed["text"], "Yo! Ready.");
         assert_eq!(parsed["at"], 1000);
+    }
+
+    /// THE SHAPE THE OS CHAT READS (`OS/Apps/Chat/room/chat-room.js`,
+    /// `chatIngest` / `chatReceive`): a message is an object with `kind` (one of
+    /// `OS.CHAT_KINDS` = system/sos/standdown, else drawn as "said"), a string
+    /// `clientId` that is not the reader's own, `from` {id, name, service,
+    /// admin}, a string `text` and a numeric `at` (ms). Pinned here so a field
+    /// rename on this side fails a test instead of blanking a name in the room.
+    #[test]
+    fn a_chat_reply_has_the_fields_the_os_chat_reads() {
+        let v: serde_json::Value = serde_json::from_str(&format_global_chat_reply("hi", "Chat Agent", 5)).unwrap();
+        let o = v.as_object().unwrap();
+        let kind = o["kind"].as_str().unwrap();
+        assert!(["said", "system", "sos", "standdown"].contains(&kind));
+        assert!(o["clientId"].as_str().is_some_and(|c| !c.is_empty()));
+        for f in ["id", "name", "service"] {
+            assert!(o["from"][f].is_string(), "from.{f}");
+        }
+        assert!(o["from"]["admin"].is_boolean());
+        assert!(o["text"].is_string());
+        assert!(o["at"].is_u64());
+    }
+
+    #[test]
+    fn a_websocket_reply_is_a_chat_reply_plus_its_audio() {
+        let v: serde_json::Value =
+            serde_json::from_str(&format_ws_chat_reply("x", true, Some("CMD_BIG_ALARM"), Some("AAA"), 9)).unwrap();
+        assert_eq!(v["kind"], "said");
+        assert_eq!(v["from"]["service"], "Big Alarm");
+        assert_eq!(v["audio_pcm_base64"], "AAA");
+        assert_eq!(v["command_action"], "CMD_BIG_ALARM");
+        assert_eq!(v["at"], 9);
+    }
+
+    #[test]
+    fn yo_sos_names_its_caller() {
+        let v: serde_json::Value = serde_json::from_str(&format_yo_sos("panel-1", 3)).unwrap();
+        assert_eq!(v["callerId"], "YO_BIG_ALARM");
+        assert_eq!(v["caller"], "panel-1");
+        assert!(v["text"].as_str().unwrap().contains("panel-1"));
+    }
+
+    /// A seat as `chat-room.js` keeps it in `OS.chatRoster` and paints it:
+    /// `clientId`, `name`, `service`, `admin`, and `state` — "gone" deletes it.
+    #[test]
+    fn a_presence_seat_has_the_fields_the_os_roster_reads() {
+        let v: serde_json::Value = serde_json::from_str(&format_presence_seat("apk-yo-1", 7)).unwrap();
+        assert_eq!(v["clientId"], "apk-yo-1");
+        assert!(v["id"].is_string() && v["name"].is_string() && v["service"].is_string());
+        assert!(v["admin"].is_boolean());
+        assert_eq!(v["state"], "here");
+        assert_eq!(v["at"], 7);
     }
 
     #[test]

@@ -21,10 +21,12 @@ use crate::context_assembly_rag::AugmentedContext;
 use crate::tool_execution_integration::ToolResult;
 use crate::user_interface_input::{IngestChannel, StructuredRequest};
 
-/// Global Chat room topic. Must match `GLOBAL_CHAT_TOPIC` in `src/main.rs`.
-pub const TOPIC_GLOBAL_CHAT: &str = "APK.audio/Gui/Chat/Message";
-/// Voice Synth / TTS say topic, read by WebSpeech and the plugin hub.
-pub const TOPIC_SPEECH_SAY: &str = "APK.audio/Yo/speech/say";
+// The dispatch topics are the crate's one spelling of each: Global Chat from
+// stage 1 (`Gui/Chat/Message`), the Voice Synth / TTS say topic from stage 100
+// (`Yo/speech/say`, read by WebSpeech and the plugin hub). Both are tested
+// against `apkaudio_contracts::topics` where they are declared.
+use crate::outputs_100::SPEECH_SAY_TOPIC as TOPIC_SPEECH_SAY;
+use crate::user_interface_input::GLOBAL_CHAT_TOPIC as TOPIC_GLOBAL_CHAT;
 
 /// How the reasoning step chose to answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -417,7 +419,7 @@ mod tests {
         assert!(ws.topic.is_none());
         assert_eq!(
             out.dispatch[0].topic.as_deref(),
-            Some("APK.audio/Gui/Chat/Message")
+            Some(crate::user_interface_input::GLOBAL_CHAT_TOPIC)
         );
         assert_eq!(
             out.dispatch[2].topic.as_deref(),

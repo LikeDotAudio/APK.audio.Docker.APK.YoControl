@@ -8,20 +8,21 @@ name: apk-audio
 services:
   apk-yo:
     build:
-      # The monorepo root: the crate depends on contracts/rust by path.
-      context: "../../../.."
-      dockerfile: "PODS/POD.THIN/CONTROL.YoControl/Docker/Dockerfile"
+      # This repository: the runner and contracts come from APK.plugin.SDK by tag.
+      context: ".."
+      dockerfile: "Docker/Dockerfile"
     container_name: apk-yo
     restart: unless-stopped
-    # NO `ports:` — with host networking compose discards them. The process
-    # binds WS_PORT itself: 8150, not 8080, which is Storage-Portal's published
-    # port on the same host (LOOSE-control-yocontrol-main-4). A failed bind
-    # now exits the process, so `restart: unless-stopped` acts on it.
+    # NO `ports:` AND NO PORT BY DEFAULT. The chat is the bus (Gui/Chat/Message,
+    # Yo/chat/input/<room>); house rule: no port per plugin, AES67 the one
+    # exception. A bench that wants the WebSocket / debug page sets WS_PORT=8150
+    # in the shell/.env (not 8080, Storage-Portal's). A failed bind exits the
+    # process, so `restart: unless-stopped` acts on it.
     environment:
       - RUST_LOG=info
       - MQTT_HOST=${MQTT_HOST:-localhost}
       - MQTT_PORT=${MQTT_PORT:-1883}
-      - WS_PORT=${WS_PORT:-8150}
+      - WS_PORT=${WS_PORT:-}
       - MQTT_CLIENT_ID=apk-yo-ws-chat-hub
       # BROKER AUTH (WB-04): main.rs asks apkaudio_contracts::broker_auth::
       # credentials(), which reads these two. Empty = anonymous, as before; a

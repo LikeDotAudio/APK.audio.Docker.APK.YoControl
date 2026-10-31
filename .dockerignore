@@ -1,0 +1,5 @@
+# Build context = this repository (Docker/docker-compose.yml `context: ..`).
+# The image COPYs SRC/ only; keep cargo output and history out of the context.
+.git
+SRC/target
+Documentation

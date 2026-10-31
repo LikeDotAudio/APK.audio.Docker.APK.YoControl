@@ -53,7 +53,7 @@ use voice_hub::VoiceSynthPluginHub;
 // `apkaudio_contracts::topics` (LOOSE-control-yocontrol-main). No literal below.
 use inputs_000::{
     CHAT_INPUT_PREFIX, DISCOVERY_PREFIX, GLOBAL_CHAT_TOPIC, INGEST_TOPICS, PRESENCE_PREFIX, SOS_PREFIX,
-    VOICE_CAPTURE_TOPIC, WATCH_TOPICS, WS_PORT_DEFAULT,
+    VOICE_CAPTURE_TOPIC, WATCH_TOPICS,
 };
 use outputs_100::{
     ALARM_TOPIC, ANNOUNCE_TOPIC, ECHO_TOPIC, MODULE, SOS_YO_TOPIC, SPEECH_AUDIO_TOPIC, SPEECH_SAY_TOPIC,
@@ -95,7 +95,8 @@ pub struct YoStatus {
     pub agent: String,
     pub role: String,
     pub status: String,
-    pub ws_port: u16,
+    /// `null` when the WebSocket / debug page is off (the default).
+    pub ws_port: Option<u16>,
     pub active_ws_clients: usize,
     pub uptime_secs: u64,
 }
@@ -169,18 +170,8 @@ async fn answer(
             // YO's own standing call, in the shape the Chat window draws
             // (OS/Apps/Chat/sos/raise-sos.js). It stands until a person stands
             // it down there; YO does not clear a call for help by itself.
-            let sos = serde_json::json!({
-                "callerId": "YO_BIG_ALARM",
-                "id": "YO",
-                "name": "YO",
-                "service": "Big Alarm",
-                "admin": true,
-                "caller": sender,
-                "level": "BIG_ALARM",
-                "text": format!("Big Alarm raised by {sender}"),
-                "at": current_time_ms()
-            });
-            let _ = client.publish(SOS_YO_TOPIC, QoS::AtLeastOnce, true, sos.to_string()).await;
+            let sos = outputs_100::format_yo_sos(sender, current_time_ms());
+            let _ = client.publish(SOS_YO_TOPIC, QoS::AtLeastOnce, true, sos).await;
             "Big Alarm"
         }
         Some("CMD_BUS_YO_ECHO") => {
@@ -268,23 +259,30 @@ async fn chat_main() -> Result<()> {
         .unwrap_or_else(|_| "1883".to_string())
         .parse()
         .context("Invalid MQTT_PORT")?;
-    let ws_port: u16 = match env::var("WS_PORT") {
-        Ok(v) => v.parse().context("Invalid WS_PORT")?,
-        Err(_) => WS_PORT_DEFAULT,
-    };
+    // OFF UNLESS ASKED: no port per plugin (AES67 is the one exception). The
+    // chat is the bus; a bench that wants the WebSocket / debug page sets
+    // WS_PORT=8150 (inputs_000::ws_port_from).
+    let ws_port: Option<u16> = inputs_000::ws_port_from(env::var("WS_PORT").ok().as_deref()).map_err(|e| anyhow!(e))?;
     let client_id = env::var("MQTT_CLIENT_ID").unwrap_or_else(|_| "apk-yo-chat-engine-hub".to_string());
     let mailbox = Mailbox::new()?;
 
-    info!("Starting APK:Yo. MQTT: {}:{}, WS Port: {}", mqtt_host, mqtt_port, ws_port);
+    info!("Starting APK:Yo. MQTT: {}:{}, WS Port: {}", mqtt_host, mqtt_port,
+        ws_port.map_or_else(|| "off (bus only)".to_string(), |p| p.to_string()));
 
     // BIND FIRST, AND A FAILED BIND ENDS THE PROCESS. It used to end only the
     // WebSocket task, leaving a process that served nothing and that
     // `restart: unless-stopped` never restarted (LOOSE-control-yocontrol-main-4).
-    let addr = format!("0.0.0.0:{ws_port}");
-    let listener = TcpListener::bind(&addr)
-        .await
-        .with_context(|| format!("cannot bind the WebSocket / debug page on {addr}"))?;
-    info!("YO Chat Engine WebSocket server running on ws://{}", addr);
+    let listener = match ws_port {
+        None => None,
+        Some(port) => {
+            let addr = format!("0.0.0.0:{port}");
+            let l = TcpListener::bind(&addr)
+                .await
+                .with_context(|| format!("cannot bind the WebSocket / debug page on {addr}"))?;
+            info!("YO Chat Engine WebSocket server running on ws://{}", addr);
+            Some(l)
+        }
+    };
 
     // Track active connected devices & seats on the data bus
     let connected_devices: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
@@ -319,7 +317,7 @@ async fn chat_main() -> Result<()> {
     let mqtt_client_ws = mqtt_client.clone();
     let engine_ws = chat_engine.clone();
     let voice_hub_ws = voice_hub.clone();
-    tokio::spawn(async move {
+    if let Some(listener) = listener { tokio::spawn(async move {
         while let Ok((mut stream, peer_addr)) = listener.accept().await {
             info!("New connection from {}", peer_addr);
             let ws_tx_conn = ws_tx_clone.clone();
@@ -393,23 +391,13 @@ async fn chat_main() -> Result<()> {
                                     v_hub.synthesize_speech(&engine_reply.reply).ok().map(|buf| buf.pcm_base64)
                                 };
 
-                                let global_reply = serde_json::json!({
-                                    "kind": "said",
-                                    "clientId": "apk-yo-chat-engine",
-                                    "from": {
-                                        "id": "YO",
-                                        "name": "YO",
-                                        "service": if engine_reply.is_alert { "Big Alarm" } else { "Voice Synth" },
-                                        "admin": true
-                                    },
-                                    "text": engine_reply.reply,
-                                    "audio_pcm_base64": audio_pcm_base64,
-                                    "command_action": engine_reply.command_action,
-                                    "is_alert": engine_reply.is_alert,
-                                    "at": current_time_ms()
-                                });
-
-                                let global_reply_str = global_reply.to_string();
+                                let global_reply_str = outputs_100::format_ws_chat_reply(
+                                    &engine_reply.reply,
+                                    engine_reply.is_alert,
+                                    engine_reply.command_action.as_deref(),
+                                    audio_pcm_base64.as_deref(),
+                                    current_time_ms(),
+                                );
                                 let _ = ws_tx_conn.send(global_reply_str.clone());
                                 let _ = mqtt_c.publish(GLOBAL_CHAT_TOPIC, QoS::AtLeastOnce, false, global_reply_str).await;
                             }
@@ -420,7 +408,7 @@ async fn chat_main() -> Result<()> {
                 info!("WS connection closed for {}", peer_addr);
             });
         }
-    });
+    }); }
 
     // Background heartbeat task
     let heartbeat_client = mqtt_client.clone();
@@ -471,13 +459,13 @@ async fn chat_main() -> Result<()> {
                     &mailbox.detail,
                     QoS::AtLeastOnce,
                     true,
-                    format!("WebSocket and debug page on :{ws_port}; chat on {GLOBAL_CHAT_TOPIC} and {CHAT_INPUT_PREFIX}<room>"),
+                    match ws_port {
+                        Some(p) => format!("WebSocket and debug page on :{p}; chat on {GLOBAL_CHAT_TOPIC} and {CHAT_INPUT_PREFIX}<room>"),
+                        None => format!("chat on {GLOBAL_CHAT_TOPIC} and {CHAT_INPUT_PREFIX}<room> (no WebSocket port: WS_PORT unset)"),
+                    },
                 );
-                let seat = serde_json::json!({
-                    "clientId": client_id, "id": "YO", "name": "YO", "service": "Chat Agent",
-                    "admin": true, "state": "here", "at": current_time_ms()
-                });
-                let _ = mqtt_client.try_publish(&presence_seat, QoS::AtLeastOnce, true, seat.to_string());
+                let seat = outputs_100::format_presence_seat(&client_id, current_time_ms());
+                let _ = mqtt_client.try_publish(&presence_seat, QoS::AtLeastOnce, true, seat);
             }
             Ok(Event::Incoming(Packet::Publish(publish))) => {
                 let topic = publish.topic.clone();

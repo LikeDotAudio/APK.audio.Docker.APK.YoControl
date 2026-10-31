@@ -1,0 +1,10 @@
+# The SDK's one plugin CI (cargo test of SRC/ on its own against the SDK tag the
+# crate pins, clippy report, api shape, `docker compose config`), pinned to the
+# same tag SRC/Cargo.toml names. Locally the same check is:
+#   cd SRC && cargo test --locked
+name: ci
+on: [push, pull_request]
+jobs:
+  ci:
+    uses: LikeDotAudio/APK.plugin.SDK/.github/workflows/plugin-ci.yml@sdk-v0.5
+    secrets: inherit

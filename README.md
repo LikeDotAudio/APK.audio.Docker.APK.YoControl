@@ -1,15 +1,15 @@
 # APK:Yo — YoControl
 
-`apk-yo` is the **YO** chat agent for **APK.audio**: a WebSocket chat hub, a
-seat in the Global Chat on the MQTT bus, a small six-stage request pipeline,
+`apk-yo` is the **YO** chat agent for **APK.audio**: a seat in the Global Chat on the MQTT bus
+(and, on a bench that opts in with `WS_PORT`, a WebSocket chat hub), a small six-stage request pipeline,
 and the Big Alarm siren. Touch panels, SPOG dashboards and browsers join rooms
 over WebSocket; GUI seats talk to it through `APK.audio/Gui/Chat/Message`.
 
 | | |
 |---|---|
-| **Recipe** | `Docker/Dockerfile` (multi-stage, `rust:1.94-bookworm` → `debian:bookworm-slim`, `cargo build --release --locked`, context = the monorepo root so `contracts/rust` and `apk-plugin-runner` resolve) and `Docker/docker-compose.yml` — service `apk-yo`, container `apk-yo`, `network_mode: host`, `restart: unless-stopped`, healthcheck `apk-plugin-health`, logs on the external `apk-audio-logs` volume, room histories on its own `apk-yo-state` volume |
-| **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.audio.Docker.APK.YoControl.git) — crate `apk-yo`, edition 2024, its own `Cargo.lock`; not a member of any workspace; depends by path on `apkaudio-contracts` and `apk-plugin-runner` (`PODS/POD.THICK/NODE.BareMetal/SRC/contracts/rust`, `PODS/POD.THICK/DISCOVERY.Engine/SRC/RUNNER` — the runner's spelling of contracts, so cargo sees one package) |
-| **Serves** | one TCP port, `WS_PORT` (default **8150** — not 8080, which is Storage-Portal's on the same host): a WebSocket upgrade is a chat client; a plain `GET` / `HEAD` gets the debug page (`/`, `/style.css`, `/app.js` from `SRC/www/`, compiled in by `SRC/src/web_ui.rs`) |
+| **Recipe** | `Docker/Dockerfile` (multi-stage, `rust:1.94-bookworm` → `debian:bookworm-slim`, `cargo build --release --locked`, context = this repository; the runner's `apk-plugin-health` probe is built from the same lock) and `Docker/docker-compose.yml` — service `apk-yo`, container `apk-yo`, `network_mode: host`, `restart: unless-stopped`, healthcheck `apk-plugin-health`, logs on the external `apk-audio-logs` volume, room histories on its own `apk-yo-state` volume |
+| **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.audio.Docker.APK.YoControl.git) — crate `apk-yo`, edition 2024, its own `Cargo.lock`; not a member of any workspace; takes `apkaudio-contracts` and `apk-plugin-runner` from APK.plugin.SDK by tag `sdk-v0.5`, like the plugins |
+| **Serves** | **no port by default** (no port per plugin; AES67 is the one exception). With `WS_PORT` set (by convention **8150** — not 8080, which is Storage-Portal's on the same host) one TCP port: a WebSocket upgrade is a chat client; a plain `GET` / `HEAD` gets the debug page (`/`, `/style.css`, `/app.js` from `SRC/www/`, compiled in by `SRC/src/web_ui.rs`) |
 | **Talks to** | the broker (`MQTT_HOST` / `MQTT_PORT`, default `127.0.0.1:1883`; client id `MQTT_CLIENT_ID`) |
 | **Config** | environment: `MQTT_HOST`, `MQTT_PORT`, `WS_PORT`, `MQTT_CLIENT_ID`, `APK_MQTT_USERNAME` / `APK_MQTT_PASSWORD` (broker auth, passed through by the compose; unset = anonymous), `APK_YO_HISTORY_DIR` (room transcripts; unset = memory only), `RUST_LOG`, and the runner's `APK_PLUGIN_STALL_SECS`. `SRC/config.ini` is compiled in and published by the runner (`System/Protocols/yo/config`, `incoming/api`); no setting is read from it |
 | **Docs** | `Documentation/000_INPUT_100_OUTPUT_RUST_ARCHITECTURE.md` (the pipeline), `Documentation/CONTRACTS.md` (the topics), `Documentation/YO-CONTROL-TALKBACK-AUDIT.md` (the VB.NET prototype it descends from); each stage folder in `SRC/` has its own `README.md` |
@@ -20,11 +20,11 @@ over WebSocket; GUI seats talk to it through `APK.audio/Gui/Chat/Message`.
 docker compose -f PODS/POD.THIN/CONTROL.YoControl/Docker/docker-compose.yml up -d --build
 
 cd PODS/POD.THIN/CONTROL.YoControl/SRC
-cargo test        # 79 tests, no broker needed
-cargo run         # needs a broker at MQTT_HOST:MQTT_PORT; binds WS_PORT
+cargo test --locked   # 85 tests, no broker needed (CI: .github/workflows/ci.yml)
+cargo run             # needs a broker at MQTT_HOST:MQTT_PORT; WS_PORT=8150 cargo run adds the WebSocket
 ```
 
-Connect a client to `ws://<host>:8150` and send:
+With `WS_PORT=8150`, connect a client to `ws://<host>:8150` and send:
 
 ```json
 { "room": "studio-a", "sender": "TouchPanel-1", "message": "Yo! Setting master gain to +3dB" }
@@ -65,10 +65,10 @@ Slash commands are answered by `SRC/src/chat_engine.rs`: `/yo`, `/ping`, `/say`,
 | `APK.audio/Yo/speech/audio` | out | no | base64 WAV from the voice hub |
 | `APK.audio/Yo/alarm` | out | retained | the siren buffer |
 | `APK.audio/Yo/echo` | out | no | `CMD_BUS_YO_ECHO` |
-| `APK.audio/Yo/status` | out | no | every 10 s: agent, role, `ONLINE`, port, client count, uptime |
+| `APK.audio/Yo/status` | out | no | every 10 s: agent, role, `ONLINE`, port (`null` when off), client count, uptime |
 
 Every topic is a constant in `SRC/000_inputs/mod.rs` (`INGEST_TOPICS`, `WATCH_TOPICS`) or
-`SRC/100_outputs/mod.rs`, each tested against `apkaudio_contracts::topics`; `src/main.rs` subscribes
+`SRC/100_outputs/mod.rs` (the Gui/Chat ones only in `000_inputs`), each tested against `apkaudio_contracts::topics`; `src/main.rs` subscribes
 against those two lists on every (re)connect and publishes with those constants only.
 
 ## What is not there
@@ -92,7 +92,7 @@ against those two lists on every (re)connect and publishes with those constants 
 - An unknown tool is an error that reaches the user as one; a `CMD_*` step owned by the command dispatcher is
   skipped rather than refused, so the user is never told "unknown tool" while the siren is sounding
   (`040_tool_execution_and_integration`, PLAN-1059.01).
-- Failing to bind `WS_PORT` ends the process with the reason (`main` binds before anything else), so
+- Failing to bind a set `WS_PORT` ends the process with the reason (`main` binds before anything else), so
   `restart: unless-stopped` acts on it.
 - A reconnect re-subscribes, restates `incoming/state` and the seat (`ConnAck` arm); the Last Will says
   `unavailable` when the process dies.
@@ -110,8 +110,9 @@ against those two lists on every (re)connect and publishes with those constants 
 - **One place decides a format.** A history turn is rendered only by `chat_engine::render_history_turn`.
 - **A declared key nothing reads is a false statement.** `config.ini` keeps no topic keys because nothing reads
   them; the `[yo]` section is what the runner and the self test look for (`SRC/config.ini`, `SRC/src/self_test.rs`).
-- **The build is the lock.** `--locked` with the committed `Cargo.lock`, and no dummy dependency-cache layer
+- **The build is the lock.** `--locked` with the committed `Cargo.lock`, the SDK by tag, and no dummy dependency-cache layer
   (`Docker/Dockerfile`).
+- **No port of its own unless asked.** The chat is the bus; `WS_PORT` opts a bench into the WebSocket.
 
 It keeps the module mailbox for its liveness (`System/Protocols/yo/incoming/{state,detail}`, Last Will
 `unavailable`) and its own declared `APK.audio/Yo/…` tree for chat and speech. Through `apk-plugin-runner` it
