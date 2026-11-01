@@ -1,0 +1,28 @@
+# Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+# MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+#
+# WHAT THIS AGENT IS, compiled into apk-yo by
+# `apk_plugin_runner::__declare_manifest!("agent.toml")` in src/main.rs (the
+# hand-written `main`'s form of `main!(…, manifest = "agent.toml")`,
+# ROAD-3472). Not read at run time: the image carries the binary, not this file.
+
+[agent]
+name = "yo"
+kind = "service"
+title = "APK:Yo chat agent and bus bridge"
+status = "live"
+summary = "Answers chat lines from the Global Chat topic, Yo/chat/input/<room>, voice transcripts and (opt-in) its WebSocket, and sounds the Big Alarm on a new SOS call."
+
+[telemetry]
+# GET /status and GET /telemetry on 127.0.0.1:8233 (host networking, so this
+# is the node's loopback and NODE.BareMetal's supervisor reads it). `running`
+# until the first request is taken, `serving` after: a packet is one chat line
+# answered (bus or WebSocket) or one new SOS call sounded — not the presence and
+# discovery traffic it only watches. APK_TELEMETRY_PORT moves it; 0 turns it off.
+port = 8233
+
+[config]
+# Every key of config.ini's [yo] that code reads: raise, by apk-plugin-runner
+# (module_raise). A key added there and not here is counted in
+# `unread_config_keys`.
+reads = ["raise"]

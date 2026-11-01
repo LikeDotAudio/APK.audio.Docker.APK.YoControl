@@ -107,6 +107,18 @@ mod tests {
     use super::*;
     use apkaudio_contracts::self_test::Verdict;
 
+    /// The manifest the binary compiles in parses, declares the loopback port
+    /// and lists every key of config.ini's [yo] that code reads (ROAD-3472).
+    #[test]
+    fn the_compiled_in_manifest_parses_and_reads_every_config_key() {
+        let manifest = apkaudio_contracts::embedded_manifest!().expect("agent.toml parses");
+        assert_eq!(manifest.name, "yo");
+        assert_eq!(manifest.telemetry_port, 8233);
+        let config = apk_plugin_runner::ini_to_json(CONFIG_INI);
+        let keys: Vec<&str> = config["yo"].as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(manifest.unread_config_keys(keys), Some(0), "a [yo] key nothing reads");
+    }
+
     #[test]
     fn the_self_test_passes_against_this_build() {
         let report = self_test(Depth::Own);

@@ -120,6 +120,12 @@ impl Mailbox {
     }
 }
 
+/// A publish, COUNTED in the loopback telemetry (ROAD-3472): `published` on a
+/// queued request, `publish_failures` on a refused one — never `let _ =`.
+fn counted<E>(result: std::result::Result<(), E>) -> bool {
+    apk_plugin_runner::loopback::published(result.is_ok())
+}
+
 /// Publish every bus payload a Stage 5 tool asked for. Until this ran, a tool's
 /// `publications` were built and dropped.
 async fn publish_all(client: &AsyncClient, publications: &[tool_execution_integration::MqttPublication]) {
@@ -129,7 +135,9 @@ async fn publish_all(client: &AsyncClient, publications: &[tool_execution_integr
             2 => QoS::ExactlyOnce,
             _ => QoS::AtLeastOnce,
         };
-        if let Err(e) = client.publish(&p.topic, qos, p.retain, p.payload.to_string()).await {
+        let queued = client.publish(&p.topic, qos, p.retain, p.payload.to_string()).await;
+        apk_plugin_runner::loopback::published(queued.is_ok());
+        if let Err(e) = queued {
             warn!("tool publication to '{}' not queued: {e}", p.topic);
         }
     }
@@ -140,8 +148,8 @@ async fn publish_all(client: &AsyncClient, publications: &[tool_execution_integr
 async fn sound_siren(client: &AsyncClient, voice_hub: &VoiceSynthPluginHub) {
     if let Ok(siren_buf) = voice_hub.generate_big_alarm_siren(SIREN_SECS) {
         if let Ok(siren_json) = serde_json::to_string(&siren_buf) {
-            let _ = client.publish(ALARM_TOPIC, QoS::AtLeastOnce, true, siren_json.clone()).await;
-            let _ = client.publish(SPEECH_AUDIO_TOPIC, QoS::AtLeastOnce, false, siren_json).await;
+            counted(client.publish(ALARM_TOPIC, QoS::AtLeastOnce, true, siren_json.clone()).await);
+            counted(client.publish(SPEECH_AUDIO_TOPIC, QoS::AtLeastOnce, false, siren_json).await);
         }
     }
 }
@@ -159,6 +167,9 @@ async fn answer(
     sender: &str,
     text: &str,
 ) {
+    // One chat line taken to answer, from the bus or a voice transcript: this
+    // agent's packet (ROAD-3472). Presence and discovery it only watches.
+    apk_plugin_runner::loopback::packet_received();
     info!("chat from '{sender}' in '{room}': {text}");
     let (_user_msg, reply) = engine.process_message(room, sender, text);
     publish_all(client, &reply.publications).await;
@@ -171,24 +182,24 @@ async fn answer(
             // (OS/Apps/Chat/sos/raise-sos.js). It stands until a person stands
             // it down there; YO does not clear a call for help by itself.
             let sos = outputs_100::format_yo_sos(sender, current_time_ms());
-            let _ = client.publish(SOS_YO_TOPIC, QoS::AtLeastOnce, true, sos).await;
+            counted(client.publish(SOS_YO_TOPIC, QoS::AtLeastOnce, true, sos).await);
             "Big Alarm"
         }
         Some("CMD_BUS_YO_ECHO") => {
             let snapshot: Vec<String> = devices.lock().unwrap().values().cloned().collect();
             let echo = serde_json::json!({ "action": "ECHO", "trigger": "YO", "sender": sender, "at": current_time_ms() });
-            let _ = client.publish(ECHO_TOPIC, QoS::AtLeastOnce, false, echo.to_string()).await;
+            counted(client.publish(ECHO_TOPIC, QoS::AtLeastOnce, false, echo.to_string()).await);
             let lines: Vec<String> = snapshot.iter().map(|d| format!("YO - {d} is connected")).collect();
             let text = format!("Yo {sender}!\n{}", lines.join("\n"));
             let reply_str = outputs_100::format_global_chat_reply(&text, "Chat Agent", current_time_ms());
             let _ = ws_tx.send(reply_str.clone());
-            let _ = client.publish(GLOBAL_CHAT_TOPIC, QoS::AtLeastOnce, false, reply_str).await;
+            counted(client.publish(GLOBAL_CHAT_TOPIC, QoS::AtLeastOnce, false, reply_str).await);
             return;
         }
         _ => {
             if let Ok(audio_buf) = voice_hub.synthesize_speech(&reply.reply) {
                 if let Ok(audio_json) = serde_json::to_string(&audio_buf) {
-                    let _ = client.publish(SPEECH_AUDIO_TOPIC, QoS::AtLeastOnce, false, audio_json).await;
+                    counted(client.publish(SPEECH_AUDIO_TOPIC, QoS::AtLeastOnce, false, audio_json).await);
                 }
             }
             let speech = serde_json::to_string(&chat_engine::YoSpeechPayload::new(
@@ -198,14 +209,14 @@ async fn answer(
                 current_time_ms(),
             ))
             .unwrap_or_default();
-            let _ = client.publish(SPEECH_SAY_TOPIC, QoS::AtLeastOnce, false, speech.clone()).await;
-            let _ = client.publish(ANNOUNCE_TOPIC, QoS::AtLeastOnce, false, speech).await;
+            counted(client.publish(SPEECH_SAY_TOPIC, QoS::AtLeastOnce, false, speech.clone()).await);
+            counted(client.publish(ANNOUNCE_TOPIC, QoS::AtLeastOnce, false, speech).await);
             "Voice Synth"
         }
     };
     let reply_str = outputs_100::format_global_chat_reply(&reply.reply, service, current_time_ms());
     let _ = ws_tx.send(reply_str.clone());
-    let _ = client.publish(GLOBAL_CHAT_TOPIC, QoS::AtLeastOnce, false, reply_str).await;
+    counted(client.publish(GLOBAL_CHAT_TOPIC, QoS::AtLeastOnce, false, reply_str).await);
 }
 
 /// ON apk-plugin-runner (LOOSE-control-yocontrol-apkyo-is-not). The runner owns
@@ -226,6 +237,10 @@ fn main() {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
+    // The compiled-in agent.toml (ROAD-3472): the runner serves GET /status and
+    // GET /telemetry on 127.0.0.1:8233 — `running` until the first chat line is
+    // answered, `serving` after. The hand-written `main`'s `manifest =`.
+    apk_plugin_runner::__declare_manifest!("agent.toml");
     apk_plugin_runner::serve(
         apk_plugin_runner::Plugin {
             token: MODULE,
@@ -378,6 +393,8 @@ async fn chat_main() -> Result<()> {
                             let room = incoming.room.unwrap_or_else(|| "Global".to_string());
 
                             if !message_text.is_empty() {
+                                // One WebSocket chat line taken to answer (ROAD-3472).
+                                apk_plugin_runner::loopback::packet_received();
                                 let (user_msg, engine_reply) = engine.process_message(&room, &sender, &message_text);
                                 publish_all(&mqtt_c, &engine_reply.publications).await;
 
@@ -399,7 +416,7 @@ async fn chat_main() -> Result<()> {
                                     current_time_ms(),
                                 );
                                 let _ = ws_tx_conn.send(global_reply_str.clone());
-                                let _ = mqtt_c.publish(GLOBAL_CHAT_TOPIC, QoS::AtLeastOnce, false, global_reply_str).await;
+                                counted(mqtt_c.publish(GLOBAL_CHAT_TOPIC, QoS::AtLeastOnce, false, global_reply_str).await);
                             }
                         }
                     }
@@ -426,7 +443,7 @@ async fn chat_main() -> Result<()> {
                 uptime_secs: start_time.elapsed().as_secs(),
             };
             if let Ok(payload) = serde_json::to_string(&status) {
-                let _ = heartbeat_client.publish(STATUS_TOPIC, QoS::AtMostOnce, false, payload).await;
+                counted(heartbeat_client.publish(STATUS_TOPIC, QoS::AtMostOnce, false, payload).await);
             }
         }
     });
@@ -454,8 +471,8 @@ async fn chat_main() -> Result<()> {
                         error!("cannot subscribe to {topic}: {e}");
                     }
                 }
-                let _ = mqtt_client.try_publish(&mailbox.state, QoS::AtLeastOnce, true, "listening");
-                let _ = mqtt_client.try_publish(
+                counted(mqtt_client.try_publish(&mailbox.state, QoS::AtLeastOnce, true, "listening"));
+                counted(mqtt_client.try_publish(
                     &mailbox.detail,
                     QoS::AtLeastOnce,
                     true,
@@ -463,9 +480,9 @@ async fn chat_main() -> Result<()> {
                         Some(p) => format!("WebSocket and debug page on :{p}; chat on {GLOBAL_CHAT_TOPIC} and {CHAT_INPUT_PREFIX}<room>"),
                         None => format!("chat on {GLOBAL_CHAT_TOPIC} and {CHAT_INPUT_PREFIX}<room> (no WebSocket port: WS_PORT unset)"),
                     },
-                );
+                ));
                 let seat = outputs_100::format_presence_seat(&client_id, current_time_ms());
-                let _ = mqtt_client.try_publish(&presence_seat, QoS::AtLeastOnce, true, seat);
+                counted(mqtt_client.try_publish(&presence_seat, QoS::AtLeastOnce, true, seat));
             }
             Ok(Event::Incoming(Packet::Publish(publish))) => {
                 let topic = publish.topic.clone();
@@ -495,7 +512,7 @@ async fn chat_main() -> Result<()> {
                         // Stood down. The last one standing takes the siren with it.
                         standing_sos.remove(caller);
                         if standing_sos.is_empty() {
-                            let _ = mqtt_client.publish(ALARM_TOPIC, QoS::AtLeastOnce, true, Vec::<u8>::new()).await;
+                            counted(mqtt_client.publish(ALARM_TOPIC, QoS::AtLeastOnce, true, Vec::<u8>::new()).await);
                         }
                     } else {
                         let new_call = standing_sos.insert(caller.to_string());
@@ -506,6 +523,8 @@ async fn chat_main() -> Result<()> {
                         if publish.retain || topic == SOS_YO_TOPIC || !new_call {
                             continue;
                         }
+                        // A new SOS call, sounded: a request taken (ROAD-3472).
+                        apk_plugin_runner::loopback::packet_received();
                         info!("YO Big Alarm triggered via SOS topic '{}': {}", topic, payload_str);
                         sound_siren(&mqtt_client, &voice_hub).await;
                     }
@@ -522,10 +541,10 @@ async fn chat_main() -> Result<()> {
                             // this agent, so nothing is answered as if one had
                             // listened (LOOSE-control-yocontrol-main-3).
                             warn!("voice capture without a transcript — no speech recognizer here");
-                            let _ = mqtt_client
+                            counted(mqtt_client
                                 .publish(&mailbox.detail, QoS::AtLeastOnce, true,
                                     "a voice capture arrived without a transcript; apk-yo has no speech recognizer, so it was not answered")
-                                .await;
+                                .await);
                         }
                         Ok(_) => {}
                         Err(fault) => warn!("voice capture ignored: {fault}"),
