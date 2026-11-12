@@ -36,5 +36,11 @@ A bus check by hand: run `apk-yo` against a private `mosquitto` on a spare port 
 - **SDK tag `sdk-v0.7`** (9ea3ee4 → 466cb5a) — `SRC/Cargo.toml`, `Cargo.lock` and `.github/workflows/ci.yml` (`plugin-ci.yml@sdk-v0.7`). v0.7 has the `gui_chat_*` builders, and since 2026-10-31 (LOOSE-sdk-v07-adoptions) `gui_chat_topics_are_the_contracts` holds the stage-1 constants to `gui_chat_message`, `gui_chat_presence`, `gui_chat_presence_wildcard` and `gui_chat_sos`, and stage 100's `SOS_YO_TOPIC` to `gui_chat_sos`; `Docker/Dockerfile` no longer names a tag in its comment (it says "the tag `SRC/Cargo.toml` pins"). Verified 2026-10-31: `git archive HEAD`, extracted alone, `cd SRC && cargo test` 85 passed; after the adoption `cargo test --locked` 85 passed.
 - **SDK `sdk-v0.9`** (PLAN-3432.01) — `SRC/Cargo.toml` takes the SDK at `tag = "sdk-v0.9"`; `.github/workflows/ci.yml` calls `plugin-ci.yml@sdk-v0.9`; `SRC/Cargo.lock` re-resolved minimally against GitHub. Verified 2026-10-31: the tree alone (`git archive`, no `.cargo` patch) against GitHub, `cargo test --workspace --locked` in `SRC` — 85 pass; one `apkaudio-contracts` in the lock.
 
+## Delivered 2026-11-11 – 2026-11-12
+
+From this repository's own commits (the commit message is the record):
+
+- pin sdk-v2.4 (ROAD-3731: contracts 2.4.0 published) (`e404a0b`)
+
 ## Releases
 - **Released `2.0.0`, tag `v2.0.0`** (2026-11-01, ROAD-3452, the owner's V2) — on `sdk-v2.0` (contracts 2.0.0); every manifest says 2.0.0; GitHub release `v2.0.0`.
