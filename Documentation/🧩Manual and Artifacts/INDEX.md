@@ -8,5 +8,6 @@ How to use it and how it is built.
 | Page | What |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Architecture — CONTROL.YoControl |
+| [INTERFACES.md](INTERFACES.md) | APK.audio.Docker.APK.YoControl — interfaces and deployment |
 | [SMOKE.md](SMOKE.md) | Smoke test — CONTROL.YoControl |
 <!-- /wiki:index -->
