@@ -76,3 +76,11 @@ The chat shape is the one that the OS chat reads. A test pins it (`a_chat_reply_
 | `bus.broadcast` | publish | parameters `topic`, `message`; the topic starts with `APK.audio/` and has no `+` or `#` | `SRC/040_tool_execution_and_integration/mod.rs:427-447` |
 | `voice.select_plugin` | tool | parameter `plugin_id` | `SRC/040_tool_execution_and_integration/mod.rs:345` |
 | Command line | CLI | the runner answers `--help` and `--version`; the argument `chat` is accepted | `SRC/src/main.rs:231` |
+
+## Names in the source that are not contracts
+
+The source holds these names. Each one is not a contract, for the reason given.
+
+| Name | File and line | Why |
+|---|---|---|
+| `APK.audio/Yo/chat/input/studio-b` | `SRC/000_inputs/mod.rs:614` | test value in unit test code: instance of pattern `APK.audio/Yo/chat/input/<room>` |
