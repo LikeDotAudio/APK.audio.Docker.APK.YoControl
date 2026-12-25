@@ -12,7 +12,9 @@ over WebSocket; GUI seats talk to it through `APK.audio/Gui/Chat/Message`.
 | **Serves** | **no port by default** (no port per plugin; AES67 is the one exception). With `WS_PORT` set (by convention **8150** — not 8080, which is Storage-Portal's on the same host) one TCP port: a WebSocket upgrade is a chat client; a plain `GET` / `HEAD` gets the debug page (`/`, `/style.css`, `/app.js` from `SRC/www/`, compiled in by `SRC/src/web_ui.rs`) |
 | **Talks to** | the broker (`MQTT_HOST` / `MQTT_PORT`, default `127.0.0.1:1883`; client id `MQTT_CLIENT_ID`) |
 | **Config** | environment: `MQTT_HOST`, `MQTT_PORT`, `WS_PORT`, `MQTT_CLIENT_ID`, `APK_MQTT_USERNAME` / `APK_MQTT_PASSWORD` (broker auth, passed through by the compose; unset = anonymous), `APK_YO_HISTORY_DIR` (room transcripts; unset = memory only), `RUST_LOG`, and the runner's `APK_PLUGIN_STALL_SECS`. `SRC/config.ini` is compiled in and published by the runner (`System/Protocols/yo/config`, `incoming/api`); no setting is read from it |
-| **Docs** | `Documentation/000_INPUT_100_OUTPUT_RUST_ARCHITECTURE.md` (the pipeline), `Documentation/CONTRACTS.md` (the topics), `Documentation/YO-CONTROL-TALKBACK-AUDIT.md` (the VB.NET prototype it descends from); each stage folder in `SRC/` has its own `README.md` |
+| **Docs** | `Documentation/000_INPUT_100_OUTPUT_RUST_ARCHITECTURE.md` (the pipeline), `Documentation/CONTRACTS.md` (older page; the full list is in Documentation/🤝Standards and Protocols/CONTRACTS.md), `Documentation/YO-CONTROL-TALKBACK-AUDIT.md` (the VB.NET prototype it descends from); each stage folder in `SRC/` has its own `README.md` |
+
+**Documents**: [Manual](Documentation/%F0%9F%A7%A9Manual%20and%20Artifacts/MANUAL.md) · [Contracts](Documentation/%F0%9F%A4%9DStandards%20and%20Protocols/CONTRACTS.md) · [Character](Documentation/%F0%9F%8F%9BPhilosophy/CHARACTER.md) · [Ideas](Documentation/%F0%9F%92%A1Notes%20and%20Ideas/DEVELOPMENT-IDEAS.md)
 
 ## Run, build, test
 
