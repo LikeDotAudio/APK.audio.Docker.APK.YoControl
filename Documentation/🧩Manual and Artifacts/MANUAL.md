@@ -59,7 +59,7 @@ The screenshot shows the page files served alone, so the page says `Disconnected
 
 The page has an input tester, quick command buttons, a voice synthesis panel, a pipeline panel and a log.
 
-CAUTION: The badge `Docker Container Online` and the first log line are fixed text. Trust the `Connected` badge only. The pipeline panel is a guess that the browser makes. It does not come from the agent.
+CAUTION: The badge `Docker Container Online` and the first log line always show the same text. Trust the `Connected` badge only. The pipeline panel is a guess that the browser makes. It does not come from the agent.
 
 ## Troubleshooting
 | Problem | Cause | Action |
@@ -72,7 +72,7 @@ CAUTION: The badge `Docker Container Online` and the first log line are fixed te
 | History is lost after a restart | `APK_YO_HISTORY_DIR` is not set | Keep the volume `apk-yo-state` |
 
 ## Limits
-- There is no language model. Replies are fixed templates.
+- There is no language model. Each reply comes from a fixed template.
 - There is no speech recognition and no speech synthesis. The WAV is a tone whose length follows the text.
 - A room keeps 100 messages. The pipeline reads the last 5.
 - Nothing in APK.audio reads the `APK.audio/Cepo/` topics yet.
