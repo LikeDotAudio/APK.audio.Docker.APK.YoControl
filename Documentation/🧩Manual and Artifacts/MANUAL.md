@@ -53,7 +53,7 @@ Run the self test:
 ## The screen
 The service has no screen of its own on the bus. With `WS_PORT` set, it serves this debug page.
 
-![The debug page that is compiled into apk-yo, served with no agent behind it](../%F0%9F%93%B8Shots/CONTROL.YoControl-debug-page.png)
+![The debug page inside the apk-yo binary, with no agent behind it](../%F0%9F%93%B8Shots/CONTROL.YoControl-debug-page.png)
 
 The screenshot shows the page files served alone, so the page says `Disconnected`.
 
