@@ -66,3 +66,13 @@ The chat shape is the one that the OS chat reads. A test pins it (`a_chat_reply_
 
 ## Shared contracts
 `apkaudio-contracts` and `apk-plugin-runner` come from APK.plugin.SDK at tag `sdk-v2.5` (`SRC/Cargo.toml`). Audio is 16 kHz mono 16-bit WAV (`SRC/src/voice_hub.rs`).
+
+## Additions: rack status question, tool parameters and command line
+
+| Contract | Direction | Detail | Kept at |
+|---|---|---|---|
+| `APK.audio/Cepo/<unit>/Status/Get` | publish, QoS 1, not retained | `{unit, source, at}`. apk-yo does not read the answer; the tool reports `pending` | `SRC/040_tool_execution_and_integration/mod.rs:404-425` |
+| `Cepo/<unit>/<command>/Set` payload | publish, QoS 1 | `{unit, command, value, source, at}`; `unit` and `command` must be one legal topic level | `SRC/040_tool_execution_and_integration/mod.rs:371-401` |
+| `bus.broadcast` | publish | parameters `topic`, `message`; the topic starts with `APK.audio/` and has no `+` or `#` | `SRC/040_tool_execution_and_integration/mod.rs:427-447` |
+| `voice.select_plugin` | tool | parameter `plugin_id` | `SRC/040_tool_execution_and_integration/mod.rs:345` |
+| Command line | CLI | the runner answers `--help` and `--version`; the argument `chat` is accepted | `SRC/src/main.rs:231` |
